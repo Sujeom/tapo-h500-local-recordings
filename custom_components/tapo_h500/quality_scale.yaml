@@ -224,7 +224,7 @@ rules:
   async-dependency:
     status: exempt
     comment: |
-      pytapo 3.4.18 is synchronous. Every hub call goes through
+      pytapo 3.4.43 exposes a synchronous control API. Every hub call goes through
       hass.async_add_executor_job, and the media session is serialised behind
       an asyncio lock because the hub wedges under concurrent ones. Satisfying
       this rule means replacing the library, and the library is the
@@ -232,7 +232,7 @@ rules:
   inject-websession:
     status: exempt
     comment: |
-      pytapo 3.4.18 builds its own requests session, and the media transport
+      pytapo 3.4.43 builds its own requests session, and the media transport
       on 8800 is a raw socket protocol rather than HTTP. There is no session
       to inject. Re-check when pytapo accepts one.
   strict-typing:

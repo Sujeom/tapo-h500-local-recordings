@@ -10,11 +10,11 @@ import time
 import uuid
 from collections import deque
 from datetime import datetime, timezone
+from types import FunctionType
 from typing import Any, AsyncIterator
 
 
 from pytapo import Tapo
-from pytapo.media_stream import session as media_session
 from pytapo.media_stream.crypto import AESHelper
 from pytapo.media_stream.session import HttpMediaSession
 
@@ -75,11 +75,6 @@ class H500AESHelper(AESHelper):
                  encryptionMethod: object) -> None:
         super().__init__(username, nonce or _EmptyNonce(), cloud_password,
                          super_secret_key, encryptionMethod)
-
-
-# The session module resolves AESHelper by name, so replacing it there is what
-# makes the subclass take effect.
-media_session.AESHelper = H500AESHelper
 
 
 class IncompleteRecordingError(Exception):
@@ -145,6 +140,19 @@ class MediaTurnstile:
 
 class H500MediaSession(HttpMediaSession):
     """Match the H500's required outer POST framing."""
+
+    async def _authenticate(self) -> None:
+        # PyTapo 3.4.43 looks up AESHelper in the handshake's globals. Give
+        # the H500 handshake its own lookup so Tapo Control keeps the stock
+        # helper, including when both integrations open sessions concurrently.
+        start = HttpMediaSession._start
+        h500_start = FunctionType(
+            start.__code__, {**start.__globals__, "AESHelper": H500AESHelper},
+            argdefs=start.__defaults__, closure=start.__closure__,
+        )
+        # Keep the digest method previously supplied by the H500 control API.
+        # PyTapo's automatic method selection and retries are for cameras.
+        await h500_start(self, self.encryptionMethod)
 
     async def _send_http_request(self, delimiter: bytes,
                                  headers: dict[bytes, bytes]) -> None:
