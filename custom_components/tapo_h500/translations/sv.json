@@ -1,0 +1,515 @@
+{
+  "title": "Tapo H500 – lokala inspelningar",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Anslut till en Tapo H500",
+        "description": "All trafik stannar i ditt lokala nätverk. Lösenordet till TP-Link-kontot används bara för lokal mediekryptering.",
+        "data": {
+          "host": "IP-adress för H500",
+          "username": "Användarnamn för kamerakontot",
+          "password": "Lösenord för kamerakontot",
+          "cloud_password": "Lösenord för TP-Links molnkonto",
+          "poll_interval": "Sekunder mellan aktivitetskontroller"
+        },
+        "data_description": {
+          "poll_interval": "Home Assistant får nya händelser vid nästa kontroll. Varje kontroll tar cirka 40 ms för hubben. Två sekunder är ett lämpligt intervall och en sekund är det kortaste tillåtna. Du kan ändra intervallet senare under Konfigurera."
+        }
+      },
+      "reconfigure": {
+        "title": "Ändra adress för din Tapo H500",
+        "description": "Ange hubbens nya adress. Ansiktsnamn, inställningar för sparade klipp och de entitets-ID:n som dina automatiseringar och kort använder finns kvar. Lämna lösenordsfälten tomma för att behålla de sparade lösenorden.",
+        "data": {
+          "host": "Hubbens IP-adress eller värdnamn",
+          "username": "Användarnamn för kamerakontot",
+          "password": "Lösenord för kamerakontot",
+          "cloud_password": "Lösenord för TP-Links molnkonto"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Återanslut till din Tapo H500",
+        "description": "Hubben svarade men avvisade de sparade inloggningsuppgifterna. Ange uppgifterna för det lokala kamerakonto som du skapade i Tapo-appen. Det är ett separat konto från det TP-Link-konto du använder för att logga in i appen. All trafik är lokal och lösenordet till molnkontot används bara för lokal mediekryptering.",
+        "data": {
+          "username": "Användarnamn för kamerakontot",
+          "password": "Lösenord för kamerakontot",
+          "cloud_password": "Lösenord för TP-Links molnkonto"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Det gick inte att ansluta till H500 eller verifiera inloggningsuppgifterna.",
+      "no_cameras": "H500 rapporterade inga parkopplade kameror.",
+      "invalid_auth": "H500 avvisade inloggningsuppgifterna."
+    },
+    "abort": {
+      "reauth_successful": "Anslutningen har återställts och de nya inloggningsuppgifterna har sparats.",
+      "reconfigure_successful": "Adressen har uppdaterats. Integrationen använder nu hubbens nya adress.",
+      "already_configured": "Det finns redan en konfigurationspost för den adressen. Två poster skulle göra att båda loggar in och söker efter aktivitet på samma hubb. Upprepade inloggningar kan få hubben att sluta svara."
+    }
+  },
+  "options": {
+    "step": {
+      "settings": {
+        "title": "Inställningar för Tapo H500",
+        "data": {
+          "poll_interval": "Sekunder mellan aktivitetskontroller",
+          "auto_download": "Hämta nya inspelningar automatiskt",
+          "convert_mp4": "Konvertera hämtade inspelningar till MP4",
+          "keep_downloads": "Antal hämtade klipp att spara per kamera",
+          "keep_rings": "Antal påringningar att spara per kamera",
+          "silent_hours": "Timmar utan aktivitet innan en varning visas",
+          "keep_person": "Antal inspelningar med personer att spara per kamera",
+          "download_types": "Hämta bara inspelningar med dessa detektioner",
+          "card_days": "Antal dagar som korten visar som standard",
+          "auto_restart": "Starta om hubben automatiskt om inspelningstjänsten slutar fungera"
+        },
+        "data_description": {
+          "convert_mp4": "MP4 kan spelas upp i webbläsaren. Stäng av för att behålla hubbens ursprungliga MPEG-TS-filer.",
+          "keep_downloads": "Ange 0 för att spara allt. När gränsen överskrids raderas de äldsta automatiskt hämtade klippen först. Manuellt hämtade klipp sparas alltid.",
+          "poll_interval": "Home Assistant får nya händelser vid nästa kontroll. Varje kontroll tar cirka 40 ms för hubben, så du kan välja ett kort intervall.",
+          "keep_rings": "Ange 0 för att behandla påringningar som övriga klipp. Ett högre värde skyddar så många av de senaste påringningarna från automatisk radering, oavsett ålder.",
+          "silent_hours": "Hubben rapporterar varken anslutningsstatus eller batterinivå. Utebliven aktivitet kan bero på att kameran tappat wifi, att batteriet är tomt eller att inget har hänt. Välj ett lägre värde för en välbesökt entré och ett högre för en lugn plats. Gränsen är 24 timmar eftersom integrationen söker så långt tillbaka.",
+          "keep_person": "Ange 0 för att behandla inspelningar med personer som övriga klipp. Ett högre värde skyddar så många av de senaste personinspelningarna, oavsett ålder. Påringningar räknas separat. Ett klipp med både en person och en påringning omfattas av båda skydden.",
+          "download_types": "Lämna tomt för att hämta alla inspelningar. Om du väljer en eller flera typer hämtas bara klipp med minst en av dem, till exempel en person eller en påringning.",
+          "card_days": "Värdet gäller kort som saknar en egen inställning för antal dagar.",
+          "auto_restart": "En omstart kan återställa hubbens medietjänst vid de två kända felen. Hubben startas automatiskt om högst en gång var sjätte timme. Omstarten loggas och skickas som händelsen tapo_h500_auto_restart. Enbart utebliven kameraaktivitet utlöser ingen omstart."
+        }
+      },
+      "init": {
+        "title": "Tapo H500",
+        "menu_options": {
+          "settings": "Inställningar",
+          "faces": "Namnge ansikten",
+          "layout": "Kamerornas placering",
+          "sensitivity": "Ovanlig aktivitet"
+        }
+      },
+      "faces": {
+        "title": "Namnge ansikten",
+        "description": "Hubben ger varje igenkänd person ett nummer. Öppna bilden för att se vem det är och skriv ett namn vid numret. Alla kort och sensorer använder sedan namnet. Töm fältet för att ta bort ett namn.\n\n{faces}\n\nBildlänken visas när inspelningen har hämtats."
+      },
+      "layout": {
+        "title": "Kamerornas placering",
+        "description": "Ange hur nära entrén varje kamera sitter. Ge kameran **närmast gatan värdet 0** och välj högre värden ju närmare entrén kamerorna sitter. Kameran vid grinden kan till exempel ha 0 och dörrklockan 1.\n\nHubben saknar uppgifter om kamerornas placering. Med din ordning kan integrationen visa om en igenkänd person *närmar sig* eller *går därifrån* när personen rör sig mellan kamerorna.\n\nGe alla kameror samma värde för att stänga av funktionen. Riktningen visas bara när den går att avgöra.{suggestion}"
+      },
+      "sensitivity": {
+        "title": "Ovanlig aktivitet",
+        "description": "Välj när aktiviteten ska räknas som ovanligt hög för varje kamera. Integrationen jämför med kamerans senaste aktivitetsnivå.\n\n**Känslig** reagerar vid dubbelt så hög aktivitet som under en vanlig timme. **Normal** reagerar vid tre gånger så hög aktivitet. **Låg känslighet** kräver fem gånger så hög aktivitet och fler händelser innan jämförelsen görs.\n\nAnpassa känsligheten efter platsen. En dörrklocka vid en trottoar registrerar ofta fler händelser än en kamera vid en bakgrind."
+      }
+    },
+    "abort": {
+      "no_faces": "Hubben har ännu inga igenkända ansikten i den sparade historiken. Försök igen när kameran har registrerat ett ansikte.",
+      "one_camera": "Bara en kamera är parkopplad med hubben. Det krävs minst två kameror för att avgöra riktningen.",
+      "no_cameras": "Inga kameror är parkopplade med hubben ännu."
+    }
+  },
+  "selector": {
+    "auto_download": {
+      "options": {
+        "off": "Aldrig",
+        "rings": "Endast påringningar",
+        "all": "Alla nya inspelningar"
+      }
+    },
+    "sensitivity": {
+      "options": {
+        "sensitive": "Känslig",
+        "normal": "Normal",
+        "relaxed": "Låg känslighet"
+      }
+    },
+    "download_types": {
+      "options": {
+        "2": "Rörelse",
+        "6": "Person",
+        "8": "Fordon",
+        "9": "Husdjur",
+        "10": "Missad påringning",
+        "17": "Påringning",
+        "19": "Stöld",
+        "20": "Ansikte",
+        "22": "Okänt ansikte"
+      }
+    }
+  },
+  "entity": {
+    "event": {
+      "activity": {
+        "name": "Aktivitet",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "ring": "Påringning",
+              "motion": "Rörelse"
+            }
+          }
+        }
+      }
+    },
+    "sensor": {
+      "storage_free": {
+        "name": "Ledigt lagringsutrymme"
+      },
+      "storage_total": {
+        "name": "Totalt lagringsutrymme"
+      },
+      "storage_used": {
+        "name": "Använt lagringsutrymme"
+      },
+      "storage_status": {
+        "name": "Lagringsstatus"
+      },
+      "siren_time_left": {
+        "name": "Återstående sirentid"
+      },
+      "firmware_state": {
+        "name": "Status för inbyggd programvara"
+      },
+      "ip_address": {
+        "name": "IP-adress"
+      },
+      "last_activity": {
+        "name": "Senaste aktivitet"
+      },
+      "recordings_24h": {
+        "name": "Inspelningar senaste dygnet"
+      },
+      "recordings_today": {
+        "name": "Inspelningar i dag"
+      },
+      "ai_enhance": {
+        "name": "AI-förbättring"
+      },
+      "network_mode": {
+        "name": "Nätverksläge"
+      },
+      "model": {
+        "name": "Modell"
+      },
+      "clock_offset": {
+        "name": "Klockavvikelse"
+      },
+      "timezone": {
+        "name": "Tidszon"
+      },
+      "custom_sounds": {
+        "name": "Egna ljud"
+      },
+      "recordings_1h": {
+        "name": "Inspelningar senaste timmen"
+      },
+      "busiest_hour": {
+        "name": "Timme med mest aktivitet"
+      },
+      "people_seen": {
+        "name": "Observerade personer"
+      },
+      "unknown_faces": {
+        "name": "Inspelningar med okända ansikten"
+      },
+      "hub_health": {
+        "name": "Systemhälsa"
+      },
+      "storage_full_in": {
+        "name": "Tid tills lagringen är full"
+      },
+      "media_healthy_for": {
+        "name": "Tid med fungerande medietjänst"
+      },
+      "media_sessions": {
+        "name": "Mediesessioner"
+      },
+      "visits_24h": {
+        "name": "Besök senaste dygnet"
+      },
+      "activity_level": {
+        "name": "Aktivitet",
+        "state": {
+          "quiet": "Lugnt",
+          "active": "Aktiv",
+          "busy": "Hög aktivitet",
+          "unusual": "Ovanlig aktivitet"
+        }
+      },
+      "people_seen_recently": {
+        "name": "Nyligen observerade personer"
+      },
+      "auto_upgrade_time": {
+        "name": "Tid för automatisk uppdatering"
+      },
+      "scheduled_reboot": {
+        "name": "Schemalagd omstart"
+      }
+    },
+    "binary_sensor": {
+      "storage_problem": {
+        "name": "Lagringsproblem"
+      },
+      "media_encrypted": {
+        "name": "Mediekryptering"
+      },
+      "hub_storage": {
+        "name": "Hubbens lagring"
+      },
+      "continuous_recording": {
+        "name": "Kontinuerlig inspelning"
+      },
+      "ai_enhance_enabled": {
+        "name": "AI-förbättring aktiverad"
+      },
+      "wifi_backup": {
+        "name": "Reservanslutning via wifi"
+      },
+      "detected_motion": {
+        "name": "Rörelse"
+      },
+      "detected_person": {
+        "name": "Person"
+      },
+      "detected_vehicle": {
+        "name": "Fordon"
+      },
+      "detected_pet": {
+        "name": "Djur"
+      },
+      "detected_missed_doorbell": {
+        "name": "Obesvarad påringning"
+      },
+      "detected_doorbell": {
+        "name": "Påringning"
+      },
+      "detected_theft": {
+        "name": "Sabotage"
+      },
+      "detected_face": {
+        "name": "Igenkänt ansikte"
+      },
+      "detected_unknown_face": {
+        "name": "Okänt ansikte"
+      },
+      "unusual_activity": {
+        "name": "Ovanlig aktivitet"
+      },
+      "face_present": {
+        "name": "Nyligen observerad"
+      },
+      "loitering": {
+        "name": "Någon dröjer sig kvar"
+      },
+      "camera_silent": {
+        "name": "Ingen aktivitet"
+      },
+      "prowling": {
+        "name": "Misstänkt rörelse runt huset"
+      },
+      "possible_delivery": {
+        "name": "Möjlig leverans"
+      },
+      "media_problem": {
+        "name": "Problem med inspelningstjänsten"
+      },
+      "cameras_dark": {
+        "name": "Kameror som inte spelar in"
+      }
+    },
+    "siren": {
+      "siren": {
+        "name": "Siren"
+      }
+    },
+    "switch": {
+      "led": {
+        "name": "Statuslampa"
+      },
+      "loop_recording": {
+        "name": "Loopinspelning"
+      },
+      "auto_upgrade": {
+        "name": "Automatiska uppdateringar av inbyggd programvara"
+      },
+      "diagnose_mode": {
+        "name": "Diagnostikläge"
+      },
+      "face_detection": {
+        "name": "Ansiktsdetektering"
+      },
+      "snoozed": {
+        "name": "Aviseringar pausade"
+      }
+    },
+    "select": {
+      "siren_tone": {
+        "name": "Sirenljud"
+      }
+    },
+    "number": {
+      "siren_volume": {
+        "name": "Sirenvolym"
+      },
+      "siren_duration": {
+        "name": "Sirenens varaktighet"
+      }
+    },
+    "image": {
+      "latest_event": {
+        "name": "Senaste händelse"
+      },
+      "contact_sheet": {
+        "name": "I dag"
+      }
+    },
+    "calendar": {
+      "recordings": {
+        "name": "Inspelningar"
+      }
+    },
+    "update": {
+      "firmware": {
+        "name": "Inbyggd programvara"
+      }
+    },
+    "button": {
+      "restart": {
+        "name": "Starta om"
+      }
+    }
+  },
+  "device_automation": {
+    "trigger_type": {
+      "doorbell": "Någon ringde på vid {entity_name}",
+      "face": "{entity_name} kände igen ett ansikte",
+      "missed_doorbell": "Ingen svarade när någon ringde på vid {entity_name}",
+      "motion": "{entity_name} upptäckte rörelse",
+      "person": "{entity_name} upptäckte en person",
+      "pet": "{entity_name} upptäckte ett djur",
+      "theft": "{entity_name} rapporterade sabotage",
+      "unknown_face": "{entity_name} upptäckte ett okänt ansikte",
+      "vehicle": "{entity_name} upptäckte ett fordon",
+      "loitering": "En okänd person har dröjt sig kvar vid {entity_name}",
+      "possible_delivery": "Möjlig leverans vid {entity_name}",
+      "prowling": "Någon gick runt huset i stället för fram till dörren",
+      "arrival": "En person du har namngett kommer hem",
+      "visit": "Ett besök börjar (en gång per besökare, oavsett antal inspelningar)"
+    }
+  },
+  "issues": {
+    "camera_silent": {
+      "title": "En kamera har slutat registrera aktivitet",
+      "description": "Inga inspelningar från {cameras} under de senaste {hours} timmarna.\n\nKameran kan ha tappat wifi, fått slut på batteri eller förlorat strömmen. Det kan också ha varit lugnt på platsen. Hubben rapporterar varken anslutningsstatus, signalstyrka eller batterinivå. Kamerans entiteter visar sina senast kända värden.\n\nKontrollera kameran. Om det brukar vara lugnt där kan du höja tidsgränsen under Konfigurera → Inställningar."
+    },
+    "camera_tampered": {
+      "title": "En kamera har rapporterat möjligt sabotage",
+      "description": "{camera} rapporterade möjligt sabotage {when}. Antal rapporter det senaste dygnet är {count}.\n\nKamerans larm kan utlösas om någon täcker över den, stöter till den eller lossar den från fästet. En kraftig vindby kan också utlösa larmet.\n\nKontrollera att kameran fortfarande är riktad åt rätt håll och att hubben har sparat klippen efter händelsen.\n\nMeddelandet försvinner automatiskt efter 24 timmar utan nya rapporter."
+    },
+    "card_not_registered": {
+      "title": "Det gick inte att lägga till kortet automatiskt",
+      "description": "Home Assistant lagrade dashboardens inställningar i ett oväntat format. Tapo H500-kortet kunde därför inte registreras. Kort som använder det kan visa ett fel om att det anpassade elementet saknas.\n\nÖppna **Inställningar → Dashboards → menyn med tre punkter → Resurser → Lägg till resurs**. Ange `{url}` som adress och välj **JavaScript-modul**. Ladda sedan om sidan.\n\nMeddelandet försvinner när kortet registreras."
+    },
+    "clashing_camera_names": {
+      "title": "Två kameror har samma namn",
+      "description": "Flera parkopplade kameror delar namn och nedladdningsmapp. Det gäller {cameras}.\n\nMappnamnet skapas utifrån kamerans namn. Integrationen tittar på filerna i mappen för att avgöra vilka klipp som redan har hämtats. När två kameror delar mapp kan ett klipp från den ena räknas som hämtat för den andra. Klipp från båda kamerorna visas på båda korten.\n\nByt namn på en av kamerorna i Tapo-appen. Redan hämtade klipp ligger kvar i den gamla mappen och nya klipp sparas i den nya."
+    },
+    "downloads_failing": {
+      "title": "Det går inte att hämta inspelningar från {cameras}",
+      "description": "{count} automatiska hämtningar i rad har misslyckats. Inspelningarna finns kvar på hubben men visas i Home Assistant först när hämtningen lyckas. Hubben skriver så småningom över dem. Sök efter ”tapo_h500” under Inställningar → System → Loggar för att se orsaken. Vanliga orsaker är att lagringsutrymmet är slut eller att FFmpeg saknas. Meddelandet försvinner när en hämtning lyckas."
+    },
+    "hub_unreachable": {
+      "title": "H500 svarar inte",
+      "description": "Hubben har slutat svara. Home Assistant får inga nya inspelningar och entiteterna visar sina senast kända värden. Kontrollera att hubben har ström och är ansluten till nätverket. Kontrollera också att användarnamnet tillhör det lokala kamerakontot. Om du anger e-postadressen för ditt TP-Link-konto kan det se ut som om hubben är frånkopplad."
+    },
+    "media_wedged": {
+      "title": "H500 har slutat leverera inspelningar",
+      "description": "Hubben registrerar fortfarande händelser men medietjänsten avvisar anslutningar eller skickar svar utan video. Det påverkar aviseringsbilder, förhandsvisningar och hämtningar.\n\nStarta om hubben med knappen **Starta om** på enhetssidan eller bryt strömmen och anslut den igen. Befintliga inspelningar finns kvar på hubben."
+    },
+    "restart_ineffective": {
+      "title": "Inspelningstjänsten fungerar fortfarande inte efter omstart",
+      "description": "Felet kom tillbaka direkt efter den automatiska omstarten. Automatiska omstarter har pausats tills hubben kan leverera inspelningar igen. Det bevarar information som behövs för felsökning.\n\nHämta diagnostik från integrationens meny och bifoga den i en felrapport. Prova att dra ur strömkabeln, vänta en stund och ansluta den igen. Ange i rapporten om klipp från perioden saknar videoinnehåll."
+    },
+    "storage_nearly_full": {
+      "title": "H500 använder {used} % av lagringsutrymmet",
+      "description": "Hubben kommer snart att skriva över de äldsta inspelningarna. Vid loopinspelning fortsätter inspelningen när utrymmet är slut och gamla klipp raderas automatiskt. Hämta alla klipp du vill behålla innan du eventuellt formaterar lagringen."
+    },
+    "unnamed_face": {
+      "title": "Ett återkommande ansikte saknar namn",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Namnge ansiktet",
+            "description": "Ansikte {face_id} har registrerats {sightings} gånger av {cameras} och saknar namn. Ange ett namn så att kort, sensorer och aviseringar kan visa vem det är, till exempel ”Alice ringde på vid entrén”. Du kan se bilden på ansiktskortet. Lämna fältet tomt och bekräfta för att stänga meddelandet.\n\nAntal andra ansikten som saknar namn är {others}.",
+            "data": {
+              "name": "Namn"
+            }
+          }
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "cannot_list_cameras": {
+      "message": "Det gick inte att lista kamerorna på H500."
+    },
+    "cannot_list_recordings": {
+      "message": "Det gick inte att lista inspelningarna på H500."
+    },
+    "cannot_reach": {
+      "message": "Det gick inte att nå H500 på {host} ({error})."
+    },
+    "change_refused": {
+      "message": "H500 avvisade ändringen ({error})."
+    },
+    "convert_failed": {
+      "message": "Det gick inte att konvertera klippet till MP4."
+    },
+    "destination_not_allowed": {
+      "message": "Mappen {destination} är inte tillåten. Lägg till den i allowlist_external_dirs i configuration.yaml."
+    },
+    "download_incomplete": {
+      "message": "Hämtningen av inspelningen från H500 slutfördes inte."
+    },
+    "end_before_start": {
+      "message": "Sluttiden måste vara senare än starttiden."
+    },
+    "export_not_downloaded": {
+      "message": "Hämta inspelningen innan du exporterar den."
+    },
+    "format_refused": {
+      "message": "H500 avvisade formateringen av lagringen ({error})."
+    },
+    "invalid_camera_index": {
+      "message": "{detail}"
+    },
+    "invalid_recording_request": {
+      "message": "{detail}"
+    },
+    "no_ai_service": {
+      "message": "Ingen AI-tjänst är tillgänglig. Konfigurera en konversationsagent eller en entitet för AI-uppgifter och ange dess entitets-ID som agent_id."
+    },
+    "no_downloaded_copy": {
+      "message": "Det finns ingen hämtad kopia av inspelningen."
+    },
+    "no_hub_for_entry": {
+      "message": "Ingen Tapo H500-hubb har konfigurerats för konfigurationsposten {entry_id}."
+    },
+    "no_local_media_directory": {
+      "message": "Tapo H500 kräver en mediemapp med namnet 'local' i Home Assistant."
+    },
+    "no_recording_at_that_time": {
+      "message": "Ingen indexerad inspelning börjar vid den tiden. Om händelsen nyss inträffade kan inspelningen fortfarande pågå."
+    },
+    "no_thumbnail_yet": {
+      "message": "Inspelningen saknar miniatyr än så länge. Hubben indexerar klippet när inspelningen är klar. Miniatyren skapas när klippet hämtas."
+    },
+    "outside_media_directory": {
+      "message": "Det går bara att skriva filer i mediemappen."
+    },
+    "refused_credentials": {
+      "message": "H500 avvisade de sparade inloggningsuppgifterna."
+    },
+    "restart_refused": {
+      "message": "Hubben avvisade omstarten ({error})."
+    },
+    "siren_refused": {
+      "message": "H500 avvisade sirenkommandot ({error})."
+    }
+  }
+}

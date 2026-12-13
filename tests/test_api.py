@@ -38,6 +38,7 @@ def _install_stubs():
     media_stream = types.ModuleType("pytapo.media_stream")
     session = types.ModuleType("pytapo.media_stream.session")
     session.HttpMediaSession = _StubSession
+    session.AESHelper = _StubAESHelper
     crypto = types.ModuleType("pytapo.media_stream.crypto")
     crypto.AESHelper = _StubAESHelper
     media_stream.session = session
@@ -199,9 +200,20 @@ class EmptyNonceTest(unittest.TestCase):
         api.H500AESHelper("admin", b"abc123", "cloud", "", object())
         self.assertEqual(_StubAESHelper.seen, b"abc123")
 
-    def test_session_module_uses_the_patched_helper(self):
-        from pytapo.media_stream import session as patched
-        self.assertIs(patched.AESHelper, api.H500AESHelper)
+    def test_only_h500_authentication_uses_the_empty_nonce_helper(self):
+        from pytapo.media_stream import session
+
+        async def handshake(instance, method=None):
+            instance.used_helper = globals()["AESHelper"]
+            instance.used_method = method
+
+        h500_session = H500MediaSession()
+        h500_session.encryptionMethod = object()
+        with patch.object(_StubSession, "_start", handshake, create=True):
+            asyncio.run(h500_session._authenticate())
+        self.assertIs(h500_session.used_helper, api.H500AESHelper)
+        self.assertIs(h500_session.used_method, h500_session.encryptionMethod)
+        self.assertIs(session.AESHelper, _StubAESHelper)
 
 
 class ClipsTest(unittest.TestCase):

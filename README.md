@@ -1,3 +1,16 @@
+## Swedish translation and PyTapo compatibility
+
+This branch builds on version 0.129.0. Select **Svenska** in your Home
+Assistant profile to see Swedish setup steps, settings, entity names,
+automation triggers, errors and repair notices.
+
+The integration now requires **PyTapo 3.4.43** so it can share the same
+dependency with versions of Tapo Control that require that release.
+The H500 media handshake uses its own encryption helper without changing
+the helper used by other integrations. The Python runtime version is unchanged.
+
+This branch keeps the original recording, conversion and preview behavior.
+
 <img src="https://raw.githubusercontent.com/Sujeom/tapo-h500-local-recordings/main/brand/logo.png" alt="Tapo H500 Local Recordings" width="380">
 
 Home Assistant integration for a Tapo H500 HomeBase. Browse, download and
