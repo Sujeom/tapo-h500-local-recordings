@@ -1351,6 +1351,20 @@ class MediaSessionLogTest(unittest.TestCase):
                 b'{"type":"notification","params":'
                 b'{"event_type":"stream_status","status":"finished"}}')
 
+    def test_audio_parts_are_not_appended_to_transport_stream(self):
+        logs, chunks = self._run([("audio/basic", b"sample"), self.VIDEO, self.FINISHED])
+        self.assertEqual(chunks, [self.VIDEO[1]])
+        self.assertIn("separate audio", " ".join(logs))
+
+    def test_midstream_timeout_is_an_incomplete_recording(self):
+        async def stalled(*args, **kwargs):
+            yield types.SimpleNamespace(mimetype="video/mp2t", plaintext=b"sample")
+            raise asyncio.TimeoutError()
+        with patch.object(_StubMediaSession, "transceive", stalled):
+            logs, chunks = self._run([])
+        self.assertIsNone(chunks)
+        self.assertIn("finished=False", " ".join(logs))
+
     def test_a_completed_session_records_that_the_hub_finished_it(self):
         records, _ = self._run([self.VIDEO, self.FINISHED])
         self.assertEqual(len(records), 1, records)

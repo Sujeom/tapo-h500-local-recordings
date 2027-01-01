@@ -53,6 +53,7 @@ jobs:
           ref: ${{ needs.check.outputs.base }}
       - env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           VERSION: ${{ needs.check.outputs.version }}
         run: |
           set -euo pipefail

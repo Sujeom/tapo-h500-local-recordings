@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import test_preview_view as fixtures
 import tapo_h500.video_export as export
@@ -152,6 +152,84 @@ class TestVideoExport(unittest.IsolatedAsyncioTestCase):
 
 
 class ExportCleanup(unittest.IsolatedAsyncioTestCase):
+    async def test_invalid_requests_and_busy_reset(self):
+        bad = Request(self.hass, None)
+        with self.assertRaises(export.web.HTTPBadRequest):
+            await self.api.post(bad)
+        bad.json = AsyncMock(side_effect=ValueError)
+        with self.assertRaises(export.web.HTTPBadRequest):
+            await self.api.post(bad)
+        req = Request(self.hass, {"maintenance": "invalid"})
+        req["hass_user"].is_admin = True
+        with self.assertRaises(export.web.HTTPBadRequest):
+            await self.api.post(req)
+        self.root.chmod(0o755)
+        try:
+            with self.assertRaises(OSError):
+                await self.api.post(Request(self.hass, {"parts": [part(100)], "lens": "1"}))
+            self.assertFalse(self.api.busy)
+            with self.assertLogs(export._LOGGER, "WARNING"):
+                await self.api.sweep()
+            self.assertIsNotNone(self.api.timer)
+        finally:
+            self.root.chmod(0o700)
+
+    async def test_export_bounds(self):
+        with self.assertRaises(export.ExportError):
+            await export._resolve(self.hass, [dict(part(100), entry="gone")])
+        entry = self.hass.config_entries.async_get_entry(fixtures.ENTRY)
+        entry.domain = "tapo_h500"
+        hub = entry.runtime_data
+        hub.cameras = []
+        with self.assertRaises(export.ExportError):
+            await export._resolve(self.hass, [part(100)])
+        hub.cameras = [{"alias": "Front"}]
+        hub.async_recordings = AsyncMock(return_value=(hub.cameras[0], [
+            {"startTime": 100, "endTime": 101 + export.MAX_SECONDS}]))
+        with self.assertRaises(export.ExportError):
+            await export._resolve(self.hass, [part(100)])
+
+    async def test_shutdown_cancels_running_job_and_cleanup_handles_errors(self):
+        job = export.Job("viewer", self.folder("a"*32), "video.mp4")
+        with patch.object(export, "_render", AsyncMock(side_effect=OSError)), \
+                self.assertLogs(export._LOGGER, "WARNING"):
+            await self.api.run(self.hass, "a"*32, job, [], "1", True)
+        self.assertTrue(job.error)
+        self.assertFalse(job.folder.exists())
+        job.task = asyncio.create_task(asyncio.sleep(60))
+        self.api.jobs["a"*32] = job
+        await self.api.shutdown(None)
+        self.assertTrue(job.task.cancelled())
+
+    async def test_ffmpeg_nonzero_and_cancelled(self):
+        proc = Mock(returncode=1, communicate=AsyncMock(return_value=(None, b"failed")),
+                    wait=AsyncMock())
+        with patch.object(export.media, "get_ffmpeg_manager"), patch.object(
+                asyncio, "create_subprocess_exec", AsyncMock(return_value=proc)):
+            with self.assertRaises(export.ExportError):
+                await export._ffmpeg(self.hass)
+            proc.returncode = None
+            proc.communicate.side_effect = asyncio.CancelledError
+            with self.assertRaises(asyncio.CancelledError):
+                await export._ffmpeg(self.hass)
+            proc.kill.assert_called_once()
+            proc.wait.assert_awaited_once()
+
+    async def test_audio_temp_file_and_expiring_files(self):
+        folder = self.folder("a"*32)
+        target = folder / "out.mp4"
+        audio = SimpleNamespace(data=b"sample", codec="alaw", rate=8000)
+        with patch.object(export.media, "_tapo_audio", return_value=audio), \
+                patch.object(export, "_ffmpeg", AsyncMock(return_value="")) as encode, \
+                patch.object(export.media, "async_check_length", AsyncMock()):
+            await export._encode(self.hass, folder / "source.ts", target, "1", False, 10)
+            self.assertIn("alaw", encode.await_args.args)
+            self.assertFalse(target.with_suffix(".pcm").exists())
+        vanished = folder / "deleted"
+        with patch.object(Path, "rglob", return_value=[vanished]):
+            self.assertEqual(export._inventory(self.hass.config.config_dir)[1]["files"], 0)
+            self.assertGreater(export._reserve(folder, 1), 0)
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

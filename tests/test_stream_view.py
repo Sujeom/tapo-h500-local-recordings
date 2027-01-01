@@ -1,7 +1,7 @@
 """Playback uses one authenticated, non-persistent stream per clip."""
 import asyncio
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, Mock, patch
 import test_preview_view as fixtures
 
 view = fixtures.preview
@@ -33,7 +33,7 @@ class Playback(unittest.IsolatedAsyncioTestCase):
         hass.async_create_task = asyncio.create_task
         request = fixtures._Request(hass)
         request.method = "GET"
-        request.transport = None
+        request.transport = Mock()
         writes = []
 
         async def write(response, chunk):
@@ -62,6 +62,20 @@ class Playback(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(response.headers["Cache-Control"], "private, no-store")
             self.assertEqual(chunks, [(100, 140, "playback"), b"one", b"two", b"three"])
             self.assertEqual(writes, [b"one", b"two"])
+            request.transport.close.assert_called_once()
+            hass.bus = Mock()
+            with patch.object(view, "PREVIEW_MAX_BYTES", 3), patch.object(
+                    view, "async_stream_thumbnails", AsyncMock(return_value=True)) as make:
+                await stream.get(request, fixtures.ENTRY, "0", "100")
+                self.assertEqual(make.await_args.args[3], b"one")
+                hass.bus.async_fire.assert_called_once()
+                make.side_effect = OSError()
+                await stream.get(request, fixtures.ENTRY, "0", "100")
+                self.assertEqual(make.await_count, 2)
+            entry.runtime_data.client.iter_recording = Mock(side_effect=OSError())
+            with self.assertLogs(view._LOGGER, "WARNING"):
+                await stream.get(request, fixtures.ENTRY, "0", "100")
+            self.assertEqual(request.transport.close.call_count, 2)
             entry.runtime_data.downloading = lambda *_: True
             with self.assertRaises(view.web.HTTPConflict):
                 await stream.get(request, fixtures.ENTRY, "0", "100")
@@ -104,7 +118,16 @@ class Playback(unittest.IsolatedAsyncioTestCase):
 
         file = os.environ.get("OBSIDIAN_TEST_DUAL_TS")
         if not file:
-            self.skipTest("Requires a local dual-lens recording")
+            import shutil
+            import subprocess
+            if not shutil.which("ffmpeg"):
+                self.skipTest("Requires ffmpeg")
+            file = Path(self.enterContext(tempfile.TemporaryDirectory())) / "dual.ts"
+            subprocess.run([
+                "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=red:s=320x180:d=2",
+                "-f", "lavfi", "-i", "color=blue:s=320x180:d=2", "-map", "0:v",
+                "-map", "1:v", "-c:v", "libx264", "-f", "mpegts", str(file),
+            ], check=True)
         with open(file, "rb") as stream:
             sample = stream.read(view.PREVIEW_MAX_BYTES)
         hass = fixtures._Hass(fixtures._Client())

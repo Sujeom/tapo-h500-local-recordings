@@ -115,6 +115,21 @@ class PrivateAudio(_World):
             pmt = table[:18] + bytes([kind]) + table[19:]
             path.write_bytes(packet(18, pmt) + video + packets)
             self.assertEqual(media._tapo_audio(path), media._G711(data, codec, rate))
+        self.assertIsNone(media._private_audio_stream(table[:-1]))
+        prefix = (bytes(188) + packet(18, table) + packet(67, b"", False)
+                  + bytes([0x47, 0x40, 68, 0x30, 183]) + bytes(183) + video)
+        for ticks in (9000, 270000):
+            stamp = bytes([0x21, ticks >> 22, (ticks >> 14 & 254) | 1,
+                           ticks >> 7 & 255, (ticks << 1 & 254) | 1])
+            path.write_bytes(prefix + packets.replace(pes[9:14], stamp, 1))
+            audio = media._tapo_audio(path)
+            if ticks == 9000:
+                self.assertEqual(audio.data, bytes([0xd5]) * 800 + data)
+            else:
+                self.assertIsNone(audio)
+        path.write_bytes(prefix + packets.replace(pes[:6], pes[:5] + bytes([7]), 1))
+        self.assertIsNone(media._tapo_audio(path))
+
 
 
 @unittest.skipIf(FFMPEG is None, "ffmpeg is not installed")

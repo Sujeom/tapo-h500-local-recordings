@@ -18,6 +18,49 @@ media = ha_stubs.real_module("media")
 
 
 class Storage(unittest.TestCase):
+    def test_invalid_layout_and_unsafe_companion(self):
+        def scan(root):
+            return storage._scan(root, self.camera, media._start_from_path)
+        self.assertFalse(scan(self.root / "missing"))
+        link = self.root / "alias"
+        link.symlink_to(self.root)
+        with self.assertRaises(HomeAssistantError):
+            scan(link)
+        saved = self.write("120000.mp4")
+        saved.with_suffix(".jpg").symlink_to(saved)
+        (saved.parent.parent / "other").mkdir()
+        self.write("other.txt")
+        groups = scan(self.root)
+        self.assertEqual(len(groups), 1)
+        self.assertTrue(groups[0].unsafe)
+        self.assertFalse(storage._missing_videos(self.root, self.camera, media._start_from_path))
+
+    def test_move_rolls_back_links_and_checks_for_changed_sources(self):
+        saved = self.write("120000.mp4")
+        frame = self.write("120000.jpg")
+        groups = storage._scan(self.root, self.camera, media._start_from_path)
+        original = os.link
+        def fail_second(source, target, **kwargs):
+            if source == saved:
+                raise OSError()
+            original(source, target, **kwargs)
+
+        def move():
+            self.assertEqual(storage._move(self.root, groups, "garage")["failed"], 1)
+
+        with patch.object(os, "link", fail_second):
+            move()
+        self.assertFalse(list((self.root / "garage").rglob("*.jpg")))
+        saved.write_bytes(b"changed")
+        move()
+        self.assertEqual(storage._remove(groups, self.root)["failed"], 1)
+        self.write("120000.mp4", folder="garage")
+        move()
+        with patch.object(Path, "unlink", side_effect=PermissionError()):
+            fresh = storage._scan(self.root, self.camera, media._start_from_path)
+            self.assertEqual(storage._remove(fresh, self.root)["failed"], 2)
+        self.assertTrue(frame.exists() and saved.exists())
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -124,6 +167,25 @@ class Storage(unittest.TestCase):
         media._record_origin(p, True)
         self.assertEqual(p.with_suffix(".origin").read_bytes(), b"manual")
         self.assertEqual(media._prunable(p.parent.parent), [])
+
+    def test_ambiguous_names_and_unassigned_files(self):
+        entry = SimpleNamespace(options={})
+        storage.remember_names(None, entry, [{"alias": "test"}])
+        entry.options[storage.FOLDER_HISTORY] = {"previous": {"old": {"key": storage._identity({"device_id": "sample"})}}}
+        self.assertFalse(storage.rename_candidates(entry, [], set(), set()))
+        camera = {"device_id": "sample", "alias": "front"}
+        self.assertFalse(storage.rename_candidates(entry, [camera], {"front"}, {"front"}))
+        for index in range(8):
+            self.write(f"10000{index}.ts", folder="old")
+        self.write("120000_ch1.mp4", folder="old")
+        samples = self.request("stats")["orphans"][0]["samples"]
+        self.assertEqual(len(samples), 6)
+        self.assertFalse(any("_ch" in name for name in samples))
+        with self.assertRaises(HomeAssistantError):
+            storage.camera_selection([], {"camera_scope": "both"}, 1000)
+        self.write("120000.jpg")
+        groups = storage._scan(self.root, self.camera, media._start_from_path)
+        self.assertFalse(storage.select(groups, {}, 2000, cap=1))
 
     def test_rename_after_restart_with_wifi_only_camera(self):
         async def exercise():
