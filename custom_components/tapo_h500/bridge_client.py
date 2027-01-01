@@ -54,6 +54,8 @@ async def probe(pair: Pair) -> dict:
 
 
 async def stream(client: H500Client, camera: dict, start: int, end: int, kind: str, channels: list[int] | None) -> AsyncIterator[bytes]:
+    if kind == "automatic_download":
+        kind = "download"
     cam = {k:camera[k] for k in ('device_id','mac','channel_id','alias') if k in camera}
     async for data in request(client.bridge_pair, "stream", host=client.host,
             username=client.username, cloud=client.cloud_password,

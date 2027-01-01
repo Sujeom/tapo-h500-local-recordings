@@ -1985,6 +1985,10 @@ class H500Coordinator(DataUpdateCoordinator[dict[int, list[dict]]]):
             self.note_empty_download()
             return
         except HomeAssistantError as err:
+            from .bridge_client import BridgePaused
+            if isinstance(err.__cause__, BridgePaused):
+                self._download_due[index, start_time] = dt_util.utcnow().timestamp() + err.__cause__.seconds
+                return
             _LOGGER.warning("Automatic download of clip %s failed: %s",
                             start_time, err)
             report("failed", 0, 0.0)

@@ -629,7 +629,8 @@ async def async_download_clip(
         # and every other caller and double speaks the verified signature.
         async for chunk in client.iter_recording(
                 camera, start_time, end_time,
-                **({"channels": channels} if channels else {})):
+                **({"channels": channels} if channels else {}),
+                **({"kind": "automatic_download"} if automatic else {})):
             received += len(chunk)
             await hass.async_add_executor_job(stream.write, chunk)
             if span is not None:

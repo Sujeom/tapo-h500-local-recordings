@@ -283,7 +283,7 @@ class DetectionSidecar(unittest.TestCase):
         hass = self._hass()
         for offset in (0, 100, 200):
             asyncio.run(media.async_download_clip(
-                hass, _Client(2, "download"), CAMERA, START + offset, START + offset + 15,
+                hass, _Client(2, "automatic_download"), CAMERA, START + offset, START + offset + 15,
                 convert=False, detected=[6], automatic=True))
         asyncio.run(media.async_prune(hass, CAMERA, keep=1))
         remaining = sorted(

@@ -2,6 +2,13 @@
 
 Generated from the tag annotations by `tools/publish-releases.py --changelog`. Every entry is the note written when that version was tagged.
 
+## v0.131.0 &mdash; development
+
+Direct playback can reuse a completed stream for 90 seconds. Background
+transfers back off after failures. Preview generation can recover frames
+from interrupted streams. Media session attributes now include direct
+transfer counters and the installed PyTapo version.
+
 ## v0.130.0 &mdash; development
 
 This fork adds on-demand playback, thumbnail recovery for both lenses,

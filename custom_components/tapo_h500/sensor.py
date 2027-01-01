@@ -651,6 +651,7 @@ class H500MediaSessions(CoordinatorEntity[H500Coordinator], SensorEntity):
         recent = health.get("recent") or 0
         bad = (health.get("empty") or 0) + (health.get("failed") or 0)
         return {
+            **health.get("direct", {}),
             "served": health.get("served"),
             "empty": health.get("empty"),
             "failed": health.get("failed"),

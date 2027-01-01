@@ -88,6 +88,19 @@ class TheSensor(unittest.TestCase):
         coord.client = _Client(outcomes, sessions)
         return sensor_mod.H500MediaSessions(coord, harness._Entry(20))
 
+    def test_direct_transfer_attributes(self):
+        sensor = self._sensor(["served"])
+        sensor.coordinator.client.direct = api.DirectTransfers()
+        direct = sensor.coordinator.client.direct
+        direct.version = "test"
+        direct.hits = 3
+        direct.record(("private",), "background_preview", False, False)
+        attributes = sensor.extra_state_attributes
+        self.assertEqual(attributes["cache_hits"], 3)
+        self.assertEqual(attributes["pytapo_version"], "test")
+        self.assertEqual(attributes["blocked_clips"], 1)
+        self.assertNotIn("private", str(attributes))
+
     def test_the_state_is_the_running_count(self):
         self.assertEqual(self._sensor(["served"], sessions=812).native_value,
                          812)

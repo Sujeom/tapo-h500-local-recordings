@@ -70,6 +70,18 @@ class RecordingRecovery(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(bridge.load_pair(), (tls.return_value, "dummy", "bridge.invalid", 8187))
             tls.return_value.load_verify_locations.assert_called_once_with(cadata="test")
 
+    async def test_automatic_pause_does_not_consume_download_retries(self):
+        c = self.coord
+        error = mod.HomeAssistantError("deferred")
+        error.__cause__ = bridge.BridgePaused(120, False)
+        with patch.object(mod, "async_download_clip", AsyncMock(side_effect=error)), \
+                patch.object(mod.dt_util, "utcnow") as now:
+            now.return_value.timestamp.return_value = 400
+            await c._download(0, c.cameras[0], self.listing[0][0])
+        self.assertEqual(c._download_due[0, 100], 520)
+        self.assertFalse(c._failed_clips)
+        self.assertFalse(c.downloading(0, 100))
+
     async def test_scan_respects_downloads_and_retries(self):
         c = self.coord
         c._download_due[0, 100] = 500
