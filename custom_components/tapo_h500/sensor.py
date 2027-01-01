@@ -282,6 +282,7 @@ async def async_setup_entry(
     entities.append(H500StorageForecast(coordinator, entry))
     entities.append(H500WedgeClock(coordinator, entry))
     entities.append(H500MediaSessions(coordinator, entry))
+    entities.append(BridgeHealth(coordinator, entry))
     entities.append(H500Household(coordinator, entry))
     async_add_entities(entities)
 
@@ -583,7 +584,8 @@ class H500WedgeClock(CoordinatorEntity[H500Coordinator], SensorEntity):
 
     @property
     def native_value(self) -> float:
-        return self.coordinator.healthy_seconds / 3600
+        # Report completed minutes in hours without changing the watchdog clock.
+        return (self.coordinator.healthy_seconds // 60) / 60
 
     @property
     def extra_state_attributes(self) -> dict:
@@ -851,3 +853,39 @@ class H500FaceLocationSensor(CoordinatorEntity[H500Coordinator], SensorEntity):
                        "at": dt_util.utc_from_timestamp(hop["at"]).isoformat()}
                       for hop in trail],
         }
+
+
+class BridgeHealth(SensorEntity):
+    _attr_has_entity_name = True
+    _attr_name = "Obsidian Bridge-status"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_icon = "mdi:bridge"
+    _attr_should_poll = True
+
+    def __init__(self, coordinator: H500Coordinator, entry: ConfigEntry) -> None:
+        self._client = coordinator.client
+        self._attr_unique_id = f"{entry.entry_id}_obsidian_bridge_health"
+        self._attr_device_info = hub_device(coordinator, entry)
+
+    async def async_update(self) -> None:
+        from datetime import datetime, timezone
+        from .bridge_client import probe
+        pair = getattr(self._client, "bridge_pair", None)
+        self._attr_extra_state_attributes = {}
+        if pair is None:
+            self._attr_native_value = "Av"
+            return
+        try:
+            status = await probe(pair)
+        except (OSError, ValueError, TimeoutError, EOFError, KeyError, IndexError):
+            self._attr_native_value = "Ingen kontakt"
+            return
+        good, bad = status.get("last_success"), status.get("last_error")
+        self._attr_native_value = (
+            "Paus" if status["cooldown"] else "Hämtar" if status["busy"] else
+            "Senaste hämtning misslyckades" if bad and (not good or bad > good) else
+            "OK" if good else "Väntar på första hämtning")
+        for key in ("last_success","last_error"):
+            if status.get(key):
+                status[key] = datetime.fromtimestamp(status[key], timezone.utc).isoformat()
+        self._attr_extra_state_attributes = status

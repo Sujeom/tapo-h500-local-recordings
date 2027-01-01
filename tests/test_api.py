@@ -776,6 +776,35 @@ class DetectionTest(unittest.TestCase):
         self.assertNotIn("alarm_type", past_it[0],
                          "one second beyond must not match")
 
+    def test_mid_clip_and_boundary(self):
+        rows = [{"startTime": 100, "endTime": 124},
+                {"startTime": 124, "endTime": 141}]
+        clips.attach_detections(rows, [{"start_time": 112, "alarm_type": 9}])
+        self.assertEqual(clips.detection_types(rows[0]), [9])
+        self.assertEqual(clips.detection_types(rows[1]), [])
+        clips.attach_detections(rows, [
+            {"start_time": 112, "alarm_type": 9},
+            {"start_time": 123, "alarm_type": 6},
+            {"start_time": 123, "alarm_type": 20, "event_info": [{"face_id": 1}]},
+            {"start_time": 124, "alarm_type": 8}])
+        self.assertEqual(clips.detection_types(rows[0]), [6, 9, 20])
+        self.assertEqual(clips.face_ids(rows[0]), [1])
+        self.assertEqual(clips.detection_types(rows[1]), [8])
+
+    def test_retry_decode_with_one_reconnect(self):
+        client = H500Client("host", "admin", "local", "cloud")
+        err = UnicodeDecodeError("utf8", bytes([241]), 0, 1, "invalid")
+        with patch.object(client, "_activity_once", side_effect=[err, err, ([], [])]), \
+                patch.object(client, "connect") as reconnect:
+            self.assertEqual(client.activity({}, 1, 2), ([], []))
+            reconnect.assert_called_once()
+        with patch.object(client, "_activity_once", side_effect=err) as call, \
+                patch.object(client, "connect") as reconnect:
+            with self.assertRaises(UnicodeDecodeError):
+                client.activity({}, 1, 2)
+            self.assertEqual(call.call_count, 3)
+            reconnect.assert_called_once()
+
     def test_the_nearest_detection_wins(self):
         """Deterministic, and the closer one.
 

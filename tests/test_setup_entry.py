@@ -10,6 +10,7 @@ import asyncio
 import importlib
 import sys
 import types
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -142,6 +143,9 @@ class _World(unittest.TestCase):
                         component.async_get_integration)
         component.async_get_integration = integration
         self.hass = _hass()
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.hass.config = types.SimpleNamespace(config_dir=directory.name)
         self.entry = _Entry()
         _Coordinator.made = []
 
@@ -283,7 +287,7 @@ class TheHappyPath(_World):
         self.assertEqual((client.connects, client.closes), (1, 0))
         self.assertIs(self.entry.runtime_data, _Coordinator.made[-1])
         self.assertEqual(len(self.hass.forwarded), 1)
-        self.assertEqual(len(self.hass.http.views), 1)
+        self.assertEqual(len(self.hass.http.views), 4)
         self.assertEqual(len(self.hass.http.static), 1)
         self.assertEqual(len(self.entry.listeners), 1)
         # The actions are not part of setting an entry up any more; they are
@@ -297,7 +301,7 @@ class TheHappyPath(_World):
         second = _Entry()
         second.entry_id = "second"
         self._setup(second)
-        self.assertEqual(len(self.hass.http.views), 1)
+        self.assertEqual(len(self.hass.http.views), 4)
         self.assertEqual(len(self.hass.http.static), 1)
 
 

@@ -117,6 +117,13 @@ class TheCameraEntity(unittest.TestCase):
 
 
 class TheLatestEventPicture(unittest.TestCase):
+    def test_age_is_coarse_but_two_events_in_one_minute_are_distinct(self):
+        entity, _ = self._image()
+        for start in (NOW - 32, NOW - 12):
+            entity._handle("motion", clip(start))
+            self.assertEqual(entity.extra_state_attributes["frame_age_seconds"], 0)
+            self.assertEqual(entity.image_last_updated.timestamp(), start)
+
     def _image(self, clips=()):
         coord = _coordinator(clips)
         entity = image_mod.H500EventImage(harness._Hass(), coord, 0, CAMERA)

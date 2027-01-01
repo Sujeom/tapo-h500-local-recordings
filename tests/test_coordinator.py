@@ -33,6 +33,9 @@ class _Bus:
     def __init__(self):
         self.fired = []
 
+    def async_listen_once(self, name, callback):
+        self.listener = (name, callback)
+
     def async_fire(self, event_type, data=None):
         self.fired.append((event_type, data or {}))
 
@@ -80,6 +83,8 @@ class _Hass:
     def async_create_task(self, target, name=None, eager_start=True):
         """Home Assistant's own signature. Real one is eager by default, so
         the coroutine runs up to its first suspension before this returns."""
+        if sys.version_info < (3, 14):
+            return asyncio.Task(target, loop=asyncio.get_running_loop(), name=name, eager_start=eager_start)
         return asyncio.get_running_loop().create_task(target, name=name,
                                                       eager_start=eager_start)
 

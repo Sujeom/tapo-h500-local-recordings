@@ -96,9 +96,9 @@ class StateIconsNameRealStates(unittest.TestCase):
 
 
 class TheCodeDoesNotSetThemToo(unittest.TestCase):
-    def test_only_the_entity_with_no_translation_key_still_does(self):
-        """Both means the code wins and icons.json is dead. The one exception
-        builds its name dynamically, so there is no key to file under."""
+    def test_only_entities_without_translation_keys_set_icons(self):
+        """Both means the code wins and icons.json is dead. The dynamic
+        sensor and two optional bridge entities have no translation key."""
         still_setting = []
         for path in sorted(COMPONENT.glob("*.py")):
             for node in ast.walk(ast.parse(path.read_text())):
@@ -106,8 +106,8 @@ class TheCodeDoesNotSetThemToo(unittest.TestCase):
                         and any(getattr(t, "id", "") == "_attr_icon"
                                 for t in node.targets)):
                     still_setting.append(f"{path.name}:{node.lineno}")
-        self.assertEqual(len(still_setting), 1, still_setting)
-        self.assertTrue(still_setting[0].startswith("sensor.py"))
+        self.assertEqual([x.split(":")[0] for x in still_setting],
+                         ["sensor.py", "sensor.py", "switch.py"])
 
 
 if __name__ == "__main__":

@@ -1,4 +1,6 @@
-> **H500 recording fixes** - [Settings, defaults and compatibility notes](docs/recording-fixes.md) · [Local storage, cleanup and automatic limits](docs/recording-fixes.md#local-camera-storage)
+> **Fork development build 0.130.0** · [Versioning and maintenance](docs/fork.md)
+
+> **H500 recording fixes** - [Settings, defaults and compatibility notes](docs/recording-fixes.md) · [Local storage, cleanup and automatic limits](docs/recording-fixes.md#local-camera-storage) · [Recorder optimization and test results](docs/recording-fixes.md#recorder-optimization)
 
 <img src="https://raw.githubusercontent.com/Sujeom/tapo-h500-local-recordings/main/brand/logo.png" alt="Tapo H500 Local Recordings" width="380">
 

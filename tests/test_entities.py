@@ -37,6 +37,12 @@ def build_sensor(clips, **options):
 
 
 class TheSilenceWatchdog(unittest.TestCase):
+    def test_only_the_displayed_age_is_rounded(self):
+        sensor, coord = build_sensor([])
+        for age, expected in ((None, None), (61, 60), (119, 60), (120, 120)):
+            coord.silent_seconds = lambda index: age
+            self.assertEqual(sensor.extra_state_attributes["silent_seconds"], expected)
+
     def test_it_is_unknown_before_the_first_poll(self):
         """None reads as "unknown" in the frontend, which is the truth.
         False would say "fine" about a camera nobody has asked about yet."""

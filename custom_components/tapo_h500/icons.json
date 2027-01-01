@@ -38,6 +38,7 @@
     }
   },
   "services": {
+    "storage": "mdi:harddisk",
     "backup_names": "mdi:content-save-outline",
     "classify_downloads": "mdi:tag-multiple-outline",
     "daily_summary": "mdi:text-box-outline",

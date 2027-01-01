@@ -14,7 +14,7 @@ when the event loop gets round to it, and until then it is still holding the
 client's media lock.
 
 So these assert the shape of the lifecycle rather than the byte count: exactly
-one session per preview, the same two-second window as before, the same data
+one session per preview, the bounded preview window, the same data
 handed to ffmpeg, and the iterator run to its natural end.
 """
 import asyncio
@@ -284,7 +284,7 @@ class DetectionSidecar(unittest.TestCase):
         for offset in (0, 100, 200):
             asyncio.run(media.async_download_clip(
                 hass, _Client(2, "download"), CAMERA, START + offset, START + offset + 15,
-                convert=False, detected=[6]))
+                convert=False, detected=[6], automatic=True))
         asyncio.run(media.async_prune(hass, CAMERA, keep=1))
         remaining = sorted(
             path.name for path in

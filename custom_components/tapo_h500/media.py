@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Callable, Iterable, NamedTuple
 
 if TYPE_CHECKING:
+    from .coordinator import H500Coordinator
     from .api import H500Client
 
 from .models import Camera
@@ -236,6 +237,30 @@ def _make_temp(parent: Path, suffix: str) -> tuple[int, Path]:
     return descriptor, Path(name)
 
 
+async def restore_frame(hass: HomeAssistant, video: Path) -> bool:
+    """Make only a missing JPEG, without replacing an existing file."""
+    target = video.with_suffix(".jpg")
+
+    def safe() -> bool:
+        return (video.is_file() and video.resolve() == video and not target.exists()
+                and not target.is_symlink() and video.stat().st_mtime < time.time() - 300)
+
+    if not await hass.async_add_executor_job(safe):
+        return False
+    descriptor, temp = await hass.async_add_executor_job(_make_temp, target.parent, ".jpg")
+    os.close(descriptor)
+    try:
+        for seek in ("1", "0"):
+            if await _run_ffmpeg(hass, ["-y", "-threads", "1", "-ss", seek, "-i", str(video),
+                    "-map", "0:v:0", *THUMBNAIL_ARGS, str(temp)]):
+                if await hass.async_add_executor_job(_has_content, temp) and await hass.async_add_executor_job(safe):
+                    await hass.async_add_executor_job(os.link, temp, target)
+                    return True
+        return False
+    finally:
+        await hass.async_add_executor_job(temp.unlink, True)
+
+
 async def async_thumbnail(hass: HomeAssistant, video: Path, video_index: int = 0) -> Path | None:
     """One JPEG per clip, one second in so the frame is not a black lead-in."""
     thumbnail = video.with_suffix(".jpg")
@@ -375,8 +400,57 @@ async def _convert_lens(hass: HomeAssistant, source: Path, target: Path,
     return None
 
 
+async def async_stream_thumbnails(hass: HomeAssistant, camera: dict, start: int, sample: bytes, *, options: dict | None=None) -> bool:
+    """Decode only the start of the active stream. Never persist TS data."""
+    primary = await hass.async_add_executor_job(clip_path, hass, camera, start, ".jpg")
+    changed = False
+    targets = (primary, second_lens(primary)) if (options or {}).get("thumbnail_both", True) else (primary,)
+    for index, target in enumerate(targets):
+        if await hass.async_add_executor_job(_has_content, target):
+            continue
+        descriptor, temp = await hass.async_add_executor_job(
+            _make_temp, target.parent, ".jpg.part")
+        os.close(descriptor)
+        try:
+            ok = await _run_ffmpeg(hass, [
+                "-y", "-threads", "1", "-f", "mpegts", "-i", "pipe:0",
+                "-map", f"0:v:{index}", *THUMBNAIL_ARGS,
+                "-c:v", "mjpeg", "-f", "image2", "-update", "1", str(temp),
+            ], sample)
+            if ok and await hass.async_add_executor_job(_has_content, temp):
+                if not await hass.async_add_executor_job(_has_content, target):
+                    await hass.async_add_executor_job(temp.replace, target)
+                    changed = True
+        finally:
+            await hass.async_add_executor_job(temp.unlink, True)
+    if changed:
+        await async_prune_previews(hass, camera, options)
+    return changed
+
+
+async def _preview_end(coordinator: H500Coordinator, index: int, camera: dict, start: int) -> int | None:
+    """Prefer the poll's index. Only historical events need a day lookup."""
+    from datetime import timezone
+    from .clips import end_of, start_of
+    def indexed_end(clips: list[dict]) -> int | None:
+        return max((end_of(item) or 0 for item in clips if start_of(item) == start),
+                   default=0)
+
+    if coordinator.cameras[index].get("device_id") != camera.get("device_id"):
+        return None
+    end = indexed_end(coordinator.clips_for(index))
+    if not end:
+        day = datetime.fromtimestamp(start, timezone.utc).strftime("%Y%m%d")
+        indexed, clips = await coordinator.async_recordings(index, day, day)
+        if indexed.get("device_id") != camera.get("device_id"):
+            return None
+        end = indexed_end(clips)
+    return min(end, start + PREVIEW_SECONDS) if end > start else None
+
+
 async def async_preview_clip(
-    hass: HomeAssistant, client: H500Client, camera: Camera, start_time: int
+    hass: HomeAssistant, client: H500Client, camera: Camera, start_time: int,
+    *, coordinator: H500Coordinator | None=None, index: int | None=None
 ) -> Path | None:
     """A thumbnail for a clip that is still only on the hub.
 
@@ -399,13 +473,18 @@ async def async_preview_clip(
     thumbnail = clip_path(hass, camera, start_time, ".jpg")
     if await hass.async_add_executor_job(_has_content, thumbnail):
         return thumbnail
+    end = start_time + PREVIEW_SECONDS
+    if coordinator is not None:
+        end = await _preview_end(coordinator, index, camera, start_time)
+        if end is None:
+            return None
     descriptor, temporary = await hass.async_add_executor_job(
         _make_temp, thumbnail.parent, ".ts.part")
     stream = os.fdopen(descriptor, "wb")
     received = 0
     try:
         async for chunk in client.iter_recording(
-                camera, start_time, start_time + PREVIEW_SECONDS,
+                camera, start_time, end,
                 kind="preview"):
             # Keep reading past the cap; only stop writing. The tail is
             # discarded rather than stored, but it is still consumed so the
@@ -697,26 +776,35 @@ def _strays(directory: Path) -> list[Path]:
                            and path.with_suffix("").with_suffix(".ts").exists()))
 
 
-async def async_prune_previews(hass: HomeAssistant, camera: Camera) -> list[str]:
-    """Hold a camera's stray preview frames to `PREVIEW_KEEP`.
-
-    A stray is a thumbnail whose clip was never downloaded, which is most of
-    them: previews exist precisely so the picture shows an event that is only
-    on the hub. `async_prune` walks videos and deletes each one's thumbnail
-    with it, so it never sees these -- they are one file per event, kept for
-    the life of the installation.
-
-    Not the retention number, which defaults to keeping everything and is
-    about recordings. This is a cache of single frames with a ceiling high
-    enough that it cannot evict one somebody could still be looking at; the
-    newest always survives, which is the one the camera entity serves.
-    """
-    strays = await hass.async_add_executor_job(
-        _strays, camera_dir(hass, camera))
-    doomed = surplus(strays, PREVIEW_KEEP)
-    if not doomed:
+def _prune_frames(directory: Path, options: dict) -> list[Path]:
+    """Count events rather than files and never separate a paired preview."""
+    import re
+    if directory.is_symlink() or directory.parent.is_symlink():
         return []
-    removed = await hass.async_add_executor_job(_delete, doomed)
+    events = {}
+    for path in _strays(directory):
+        if path.is_symlink() or path.parent.is_symlink() or not path.is_file():
+            continue
+        match = re.fullmatch(r"([0-9]{6}b?)(?:[.]lens2)?[.]jpg", path.name)
+        if not match:
+            continue
+        base = path.parent / match[1]
+        if any(base.with_suffix(ext).exists() for ext in (".mp4",".ts",".lens2.mp4",".lens2.ts")):
+            continue
+        if _start_from_path(base.with_suffix(".mp4")) is not None:
+            events.setdefault(base, []).append(path)
+    count = options.get("thumbnail_count", PREVIEW_KEEP)
+    days = options.get("thumbnail_days", 0)
+    cutoff = time.time() - days * 86400
+    doomed = set(surplus(sorted(events), count))
+    if days:
+        doomed.update(base for base in events if _start_from_path(base.with_suffix(".mp4")) < cutoff)
+    return _delete([path for base in sorted(doomed) for path in events[base]])
+
+
+async def async_prune_previews(hass: HomeAssistant, camera: Camera, options: dict | None=None) -> list[str]:
+    """Apply the shared thumbnail policy when new images arrive."""
+    removed = await hass.async_add_executor_job(_prune_frames, camera_dir(hass, camera), options or {})
     return [relative(hass, path) for path in removed]
 
 

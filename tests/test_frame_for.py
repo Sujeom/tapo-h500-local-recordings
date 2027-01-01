@@ -37,7 +37,7 @@ class OneEventsOwnFrame(unittest.TestCase):
             "media_dirs": {"local": str(self.root)}})()
         self.fetched = []
 
-        async def fetch(camera, start_time):
+        async def fetch(index, camera, start_time):
             """What the preview fetch does: write the frame where the
             download would have. A start of 0 stands in for a refusal."""
             self.fetched.append(start_time)

@@ -95,7 +95,7 @@ async def async_setup_entry(
     async_add_entities(
         [H500HubSwitch(coordinator, entry, description)
          for description in HUB_SWITCHES]
-        + [H500Snooze(coordinator, entry)]
+        + [H500Snooze(coordinator, entry), BridgeSwitch(coordinator, entry)]
     )
 
 
@@ -169,3 +169,35 @@ class H500Snooze(CoordinatorEntity, SwitchEntity):
 
     async def async_turn_off(self, **kwargs) -> None:
         self.coordinator.snooze(0)
+
+
+class BridgeSwitch(CoordinatorEntity, SwitchEntity):
+    _attr_has_entity_name = True
+    _attr_name = "Obsidian H500 Bridge"
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_icon = "mdi:bridge"
+
+    def __init__(self, coordinator: H500Coordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator)
+        from .sensor import hub_device
+        self._attr_unique_id = f"{entry.entry_id}_obsidian_bridge"
+        self._attr_device_info = hub_device(coordinator, entry)
+
+    @property
+    def is_on(self) -> bool:
+        return self.coordinator.client.bridge_pair is not None
+
+    async def async_turn_on(self, **kwargs) -> None:
+        from homeassistant.exceptions import HomeAssistantError
+        from .bridge_client import load_pair, probe
+        try:
+            pair = await self.hass.async_add_executor_job(load_pair)
+            await probe(pair)
+        except Exception as exc:
+            raise HomeAssistantError("Kontrollera att Obsidian H500 Bridge är startad och parkopplad.") from exc
+        self.coordinator.client.bridge_pair = pair
+        self.async_write_ha_state()
+
+    async def async_turn_off(self, **kwargs) -> None:
+        self.coordinator.client.bridge_pair = None
+        self.async_write_ha_state()

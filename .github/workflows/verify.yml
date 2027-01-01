@@ -53,7 +53,7 @@ jobs:
         # exceptions really are OSError subclasses -- the premise the whole
         # classifier rests on -- and skipping that in CI would leave the one
         # place it gets checked automatically checking nothing.
-        run: python -m pip install --upgrade pyyaml jinja2 requests
+        run: python -m pip install --upgrade pyyaml jinja2 requests aiohttp
 
       - name: ffmpeg
         # The contact-sheet tests skip themselves without it, and a skipped
@@ -62,6 +62,15 @@ jobs:
 
       - name: tools/verify.sh
         run: bash tools/verify.sh
+
+      - name: Package verified integration
+        run: git archive --format=zip --output=tapo_h500.zip HEAD custom_components/tapo_h500 LICENSE
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tapo_h500-${{ github.sha }}
+          path: tapo_h500.zip
+          retention-days: 14
 
       - name: Coverage
         # Gated on ratchets, not targets: the total floor sits just under

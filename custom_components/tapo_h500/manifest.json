@@ -19,7 +19,7 @@
     "pytapo"
   ],
   "requirements": [
-    "pytapo==3.4.43"
+    "pytapo==3.4.46"
   ],
-  "version": "0.129.0"
+  "version": "0.130.0"
 }

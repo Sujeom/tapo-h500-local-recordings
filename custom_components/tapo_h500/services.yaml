@@ -6,7 +6,13 @@ storage:
       required: true
       selector:
         select:
-          options: [stats, preview, clean, limit]
+          options: [stats, preview, clean, limit, keep, settings, configure, generate, restore_images]
+    settings:
+      selector:
+        object:
+    previous:
+      selector:
+        object:
     days:
       selector:
         number: {min: 1, max: 30, mode: box}
@@ -16,6 +22,36 @@ storage:
     videos:
       selector:
         boolean:
+    rename_id:
+      name: Camera rename identifier from storage statistics
+      selector:
+        text:
+    orphan_action:
+      name: Action for unassociated files
+      selector:
+        select:
+          options: [move, delete]
+    destination:
+      name: Unique camera folder for a move
+      selector:
+        text:
+    all_orphans:
+      name: Select all unassociated folders for deletion
+      selector:
+        boolean:
+    camera_scope:
+      name: All ages in one camera folder
+      selector:
+        select:
+          options: [images, videos, both, standalone]
+    include_saved:
+      name: Include manual, unmarked and retention-protected events for that camera
+      selector:
+        boolean:
+    preview_start:
+      name: Standalone thumbnail event (Unix timestamp)
+      selector:
+        number: {min: 1, max: 4294967295, mode: box}
     previews:
       selector:
         boolean:

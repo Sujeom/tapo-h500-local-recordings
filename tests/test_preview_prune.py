@@ -68,6 +68,14 @@ class TheCeiling(unittest.TestCase):
     def _left(self, suffix=".jpg"):
         return sorted(p.name for p in self.day.glob(f"*{suffix}"))
 
+    def test_two_lenses_are_a_single_event(self):
+        files = self._make(3)
+        for file in files:
+            file.with_suffix(".lens2.jpg").write_bytes(b"lens2")
+        asyncio.run(async_prune_previews(self.hass, CAMERA, {"thumbnail_count": 2}))
+        self.assertEqual(len(self._left()), 4)
+        self.assertTrue(all(not name.startswith("000000") for name in self._left()))
+
     def test_under_the_ceiling_nothing_goes(self):
         self._make(const.PREVIEW_KEEP)
         self.assertEqual(self._sweep(), [])
@@ -128,14 +136,15 @@ class Wiring(unittest.TestCase):
         """On a timer it would wake a camera nobody looks at; here one arrives
         and one is swept."""
         self.assertIn("await async_preview_clip(self.hass, self.client, "
-                      "camera, start_time)\n"
+                      "camera, start_time,\n"
+                      "                                 coordinator=self, index=index)\n"
                       "        for removed in await async_prune_previews("
-                      "self.hass, camera):", self.COORDINATOR)
+                      "self.hass, camera, self.entry.options):", self.COORDINATOR)
 
     def test_it_is_not_the_retention_number(self):
         source = (Path(__file__).parents[1] / "custom_components" /
                   "tapo_h500" / "media.py").read_text()
-        self.assertIn("surplus(strays, PREVIEW_KEEP)", source)
+        self.assertIn('options.get("thumbnail_count", PREVIEW_KEEP)', source)
 
 
 if __name__ == "__main__":

@@ -256,9 +256,7 @@ def event_type(entry: dict) -> str:
     return EVENT_MOTION
 
 
-# Detections and clips are separate lookups. Every clip observed had a
-# detection starting at the same second, but a second of slack costs nothing
-# and covers a clock that rounds.
+# Fallback for rounding when no recording covers the detection.
 MATCH_SECONDS = 2
 
 # The seconds to try, nearest first. Both times are whole seconds, so the
@@ -276,26 +274,56 @@ NEARBY = (0, *(offset for distance in range(1, MATCH_SECONDS + 1)
 
 def attach_detections(clips: list[dict], 
                       detections: list[dict] | None) -> list[dict]:
-    """Copy each clip's detection fields onto it, so one record carries both."""
-    by_time = {}
-    for detection in detections or []:
-        moment = start_of(detection)
-        if moment is not None:
-            by_time[moment] = detection
-    if not by_time:
+    """Assign each detection to one clip on this camera, using [start, end)."""
+    if not detections or not clips:
         return clips
+    starts = {}
     for clip in clips:
-        moment = start_of(clip)
-        if moment is None:
+        start = start_of(clip)
+        if start is not None:
+            starts.setdefault(start, []).append(clip)
+    # A zero-duration placeholder can share its start with a completed clip.
+    ends = {s: max(end_of(c) or s for c in group) for s, group in starts.items()}
+    ordered = sorted(starts)
+    active = []
+    pos = 0
+    groups = {}
+    nearby = {}
+    for moment, item in sorted(((t, item) for item in detections
+                               if (t := start_of(item)) is not None),
+                              key=lambda pair: pair[0]):
+        while pos < len(ordered) and ordered[pos] <= moment:
+            active.append(ordered[pos])
+            pos += 1
+        while active and ends[active[-1]] <= moment:
+            active.pop()
+        if moment in starts or active:
+            owner = moment if moment in starts else active[-1]
+            groups.setdefault(owner, []).append(item)
+        else:
+            nearby.setdefault(moment, []).append(item)
+
+    for start, records in starts.items():
+        matches = groups.get(start)
+        if not matches:
+            matches = next((nearby.pop(start + offset) for offset in NEARBY
+                            if start + offset in nearby), None)
+        if not matches:
             continue
-        match = next((found for offset in NEARBY
-                      if (found := by_time.get(moment + offset)) is not None),
-                     None)
-        if match is None:
-            continue
-        for field in COPIED_FIELDS:
-            if match.get(field) is not None:
-                clip[field] = match[field]
+        for clip in records:
+            for field in COPIED_FIELDS:
+                if matches[0].get(field) is not None:
+                    clip[field] = matches[0][field]
+            if len(matches) > 1:
+                codes = {code for m in matches for code in detection_types(m)
+                         if 1 <= code <= 64}
+                if codes:
+                    clip[HUB_FIELDS["mask"][0]] = sum(1 << (code - 1) for code in codes)
+                    clip[HUB_FIELDS["alarm"][0]] = max(codes)
+                faces = [f for m in matches for f in (m.get(HUB_FIELDS["faces"][0]) or [])
+                         if isinstance(f, dict)]
+                if faces:
+                    clip[HUB_FIELDS["faces"][0]] = faces
     return clips
 
 

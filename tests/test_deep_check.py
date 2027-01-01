@@ -57,7 +57,7 @@ coordinator_mod.EMPTY_CONFIRM_DELAY = 0  # no real sleeping in tests
 
 def _build(chunks=2):
     client = _Client(chunks)
-    entry = harness._Entry(20)
+    entry = harness._Entry(20, thumbnail_auto=False)
     _Task(entry)
     coord = coordinator_mod.H500Coordinator(harness._Hass(), entry, client)
     coord._download_new = lambda *a, **k: None
@@ -90,6 +90,7 @@ class DeepCheck(unittest.TestCase):
     def test_media_recovery_is_verified_after_a_minute(self):
         coord, client, entry = _build()
         coord.note_media_status("wedged")
+        coord.note_media_status("healthy")
         coord.media.restart_broken = True
         coord.media.evidence_at = NOW - 60
         _poll(coord, entry)

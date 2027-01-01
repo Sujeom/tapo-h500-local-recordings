@@ -470,11 +470,22 @@ class ListRecordings(_World):
 
         self.client.camera_at = never
         self.client.recordings = never
+        self._patch("clip_path", lambda *args: Path("preview.jpg"))
+        self._patch("_has_content", lambda path: False)
         self._patch("scan_downloaded",
                     lambda hass, camera, starts: {NOW - 3600: Path("x.mp4")})
         self._patch("describe", lambda hass, path: {"thumbnail": "/local/x.jpg"})
         self._patch("preview_url",
                     lambda hass, entry_id, index, start: f"/preview/{start}")
+
+    def test_cached_stream_images_do_not_mark_a_download(self):
+        self._patch("_has_content", lambda path: True)
+        self._patch("signed_url", lambda hass, path: "/media/local/" + path.name)
+        rows = self.call("list_recordings", camera_index=0)["recordings"]
+        row = next(item for item in rows if not item["downloaded"])
+        self.assertEqual(row["thumbnail"], "/media/local/preview.jpg")
+        self.assertEqual(row["second_lens"], {"thumbnail": "/media/local/preview.lens2.jpg"})
+        self.assertNotIn("url", row)
 
     def test_listing_includes_the_saved_second_track_only(self):
         self._patch("has_second_lens", lambda path: True)
@@ -576,6 +587,14 @@ class ListRecordings(_World):
         self.assertFalse(by_start[NOW - 60]["downloaded"])
         self.assertEqual(by_start[NOW - 60]["thumbnail"],
                          f"/preview/{NOW - 60}")
+
+    def test_camera_storage_flag_preserves_hub_indices(self):
+        self.coord.cameras[0]["hub_storage_enabled"] = False
+        self.coord.cameras[1]["hub_storage_enabled"] = True
+        listing = self.call("list_recordings", camera_index=0)
+        self.assertEqual([(c["index"], c["hub_storage_enabled"]) for c in listing["cameras"]],
+                         [(0, False), (1, True)])
+        self.assertFalse(listing["camera"]["hub_storage_enabled"])
 
     def test_the_listing_is_oldest_first_with_the_names_riding_along(self):
         self.call("name_face", face_id=7, name="Sam")

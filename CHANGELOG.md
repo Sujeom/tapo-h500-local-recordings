@@ -2,6 +2,12 @@
 
 Generated from the tag annotations by `tools/publish-releases.py --changelog`. Every entry is the note written when that version was tagged.
 
+## v0.130.0 &mdash; development
+
+This fork adds on-demand playback, thumbnail recovery for both lenses,
+temporary MP4 exports, per-camera storage controls and optional bridge
+support. PyTapo is pinned to 3.4.46. The existing tapo_h500 domain is retained.
+
 ## v0.129.0 &mdash; 2026-10-05
 
 A progress bar for downloads

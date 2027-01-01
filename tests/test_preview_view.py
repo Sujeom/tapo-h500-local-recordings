@@ -93,7 +93,7 @@ class AClipOnItsWayIsNotPreviewed(unittest.TestCase):
     def test_it_answers_404_without_opening_a_session(self):
         asked = []
 
-        async def never(hass, client, camera, start):
+        async def never(hass, client, camera, start, **kwargs):
             asked.append(start)
             return None
 
@@ -117,7 +117,7 @@ class AClipOnItsWayIsNotPreviewed(unittest.TestCase):
     def test_a_clip_not_being_downloaded_is_still_previewed(self):
         asked = []
 
-        async def counts(hass, client, camera, start):
+        async def counts(hass, client, camera, start, **kwargs):
             asked.append(start)
             return None
 
@@ -137,7 +137,7 @@ class AFailedPreviewIsNotAServerError(unittest.TestCase):
         self.addCleanup(setattr, preview, "async_preview_clip", original)
 
     def test_a_preview_that_raises_becomes_a_404(self):
-        async def explode(hass, client, camera, start):
+        async def explode(hass, client, camera, start, **kwargs):
             # Exactly what an out-of-retention start_time does: the failure
             # happens setting the session up, above the guard inside.
             raise OSError("no such directory")
@@ -147,7 +147,7 @@ class AFailedPreviewIsNotAServerError(unittest.TestCase):
         self.assertEqual(response.text, "No preview available")
 
     def test_a_preview_that_declines_is_still_a_404(self):
-        async def declines(hass, client, camera, start):
+        async def declines(hass, client, camera, start, **kwargs):
             return None
         self._with_preview(declines)
         self.assertEqual(get(_Hass(_Client())).status, 404)
@@ -158,7 +158,7 @@ class AFailedPreviewIsNotAServerError(unittest.TestCase):
         class _Vanished:
             def read_bytes(self):
                 raise FileNotFoundError("pruned")
-        async def vanishing(hass, client, camera, start):
+        async def vanishing(hass, client, camera, start, **kwargs):
             return _Vanished()
         self._with_preview(vanishing)
         self.assertEqual(get(_Hass(_Client())).status, 404)
@@ -167,7 +167,7 @@ class AFailedPreviewIsNotAServerError(unittest.TestCase):
         class _Frame:
             def read_bytes(self):
                 return b"\xff\xd8jpeg"
-        async def works(hass, client, camera, start):
+        async def works(hass, client, camera, start, **kwargs):
             return _Frame()
         self._with_preview(works)
         response = get(_Hass(_Client()))

@@ -44,7 +44,7 @@ from .media import (
     archive_face_search, async_classify_downloads, async_delete_clip,
     async_download_clip, async_export, clip_path,
     describe, describe_second_lens, existing_clip, has_second_lens,
-    media_content_id, scan_downloaded,
+    media_content_id, scan_downloaded, signed_url, second_lens, _has_content,
 )
 from .preview import preview_url
 
@@ -61,6 +61,15 @@ STORAGE_SCHEMA = vol.Schema({
     vol.Optional("limit"): NONNEGATIVE_INT,
     vol.Optional("videos"): bool,
     vol.Optional("previews"): bool,
+    vol.Optional("preview_start"): NONNEGATIVE_INT,
+    vol.Optional("settings"): dict,
+    vol.Optional("previous"): dict,
+    vol.Optional("rename_id"): cv.string,
+    vol.Optional("orphan_action"): vol.In(["move", "delete"]),
+    vol.Optional("destination"): cv.string,
+    vol.Optional("all_orphans"): bool,
+    vol.Optional("camera_scope"): vol.In(["images", "videos", "both", "standalone"]),
+    vol.Optional("include_saved"): bool,
     vol.Optional("legacy"): bool,
     vol.Optional("token"): cv.string,
 })
@@ -192,6 +201,8 @@ def _public_camera(camera: Camera) -> dict[str, Any]:
     return {
         "alias": camera.get("alias") or camera.get("device_name") or "Camera",
         "model": camera.get("device_model"),
+        **({"hub_storage_enabled": camera["hub_storage_enabled"]}
+           if isinstance(camera.get("hub_storage_enabled"), bool) else {}),
     }
 
 
@@ -271,17 +282,26 @@ def async_register(hass: HomeAssistant) -> None:
             (start_of(clip), end_of(clip), clip) for clip in recordings
         ]
         clips = [item for item in clips if item[0] is not None and item[1] is not None]
-        def scan_lenses() -> tuple[dict, set[int]]:
+        def scan_lenses() -> tuple[dict, set[int], dict, set[int]]:
             saved = scan_downloaded(hass, camera, [start for start, _, _ in clips])
-            return saved, {start for start, path in saved.items() if has_second_lens(path)}
+            previews = {}
+            for start, _, _ in clips:
+                if start not in saved:
+                    path = clip_path(hass, camera, start, ".jpg")
+                    if _has_content(path):
+                        previews[start] = path
+            return (saved, {start for start, path in saved.items() if has_second_lens(path)},
+                    previews, {start for start, path in previews.items()
+                               if _has_content(second_lens(path))})
 
-        on_disk, dual = await hass.async_add_executor_job(scan_lenses)
+        on_disk, dual, previews, preview_pairs = await hass.async_add_executor_job(scan_lenses)
         return {
             "camera": _public_camera(camera),
             # How many days this listing covers, when the option decided. A
             # card that sent no window captions itself with this instead of
             # its own default.
             "days": days,
+            "stream_supported": True,
             # The shared name map, so a card shows names without being told
             # them. A card may still override it locally.
             "face_names": coordinator.face_names,
@@ -310,12 +330,14 @@ def async_register(hass: HomeAssistant) -> None:
                     # than nothing. It is generated when something actually
                     # asks for the image, not here, so listing stays one call.
                     **(describe(hass, on_disk[start]) if start in on_disk else {
-                        "thumbnail": preview_url(
+                        "thumbnail": signed_url(hass, previews[start]) if start in previews else preview_url(
                             hass, call.data["config_entry_id"],
                             call.data["camera_index"], start),
                     }),
                     **({"second_lens": describe_second_lens(hass, on_disk[start])}
                        if start in dual else {}),
+                    **({"second_lens": {"thumbnail": signed_url(hass, second_lens(previews[start]))}}
+                       if start in preview_pairs else {}),
                 }
                 for start, end, clip in sorted(clips, key=lambda item: item[0])
             ],

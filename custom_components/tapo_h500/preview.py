@@ -8,14 +8,22 @@ disk, so the cost is paid once per clip and never again.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
+
+from datetime import datetime, timezone
+
+from .clips import end_of, start_of
 
 from aiohttp import web
 from homeassistant.components.http import HomeAssistantView
 from homeassistant.core import HomeAssistant
 
 
-from .media import async_preview_clip, sign, clip_path, _has_content
+from .const import PREVIEW_MAX_BYTES
+from .media import (
+    async_preview_clip, async_stream_thumbnails, sign, clip_path, _has_content,
+)
 
 try:  # KEY_HASS replaced the string key; the fallback keeps older cores working
     from homeassistant.components.http import KEY_HASS
@@ -64,14 +72,15 @@ class H500PreviewView(HomeAssistantView):
             return web.Response(status=404, text="Unknown camera")
 
         try:
-            if coordinator.downloading(index, start):
+            if (coordinator.downloading(index, start)
+                    or getattr(coordinator, "previews_paused", False)):
                 # Prefer the cached frame, but never start a second media session.
                 path = clip_path(hass, camera, start, ".jpg")
                 if not await hass.async_add_executor_job(_has_content, path):
-                    return web.Response(status=404, text="Clip is being downloaded")
+                    return web.Response(status=404, text="Preview temporarily unavailable")
             else:
                 path = await async_preview_clip(
-                    hass, coordinator.client, camera, start)
+                    hass, coordinator.client, camera, start, coordinator=coordinator, index=index)
         except Exception as err:  # noqa: BLE001 - a preview must not 500
             # async_preview_clip catches its own download failures, but the
             # lines that set the session up -- building the path, making the
@@ -99,3 +108,81 @@ class H500PreviewView(HomeAssistantView):
             # URL already carries its own expiry.
             headers={"Cache-Control": "private, max-age=3600"},
         )
+
+
+class H500StreamView(HomeAssistantView):
+    """Relay one indexed recording, including all its video tracks."""
+
+    url = "/api/tapo_h500/stream/{entry_id}/{camera_index}/{start_time}"
+    name = "api:tapo_h500:stream"
+    requires_auth = True
+
+    async def get(self, request: web.Request, entry_id: str, camera_index: str, start_time: str) -> web.StreamResponse:
+        hass = request.app[KEY_HASS]
+        if request.method != "GET":
+            raise web.HTTPMethodNotAllowed(request.method, ["GET"])
+        entry = hass.config_entries.async_get_entry(entry_id)
+        if not entry or entry.domain != "tapo_h500" or not getattr(entry, "runtime_data", None):
+            raise web.HTTPNotFound()
+        coordinator = entry.runtime_data
+        try:
+            index, start = int(camera_index), int(start_time)
+            if not 0 <= index < len(coordinator.cameras) or not 0 < start < 2**32:
+                raise ValueError
+        except ValueError:
+            raise web.HTTPBadRequest() from None
+        client = coordinator.client
+        # Match the dashboard's full UTC day. A narrow query may clip the
+        # recording at the query boundary instead of its actual end.
+        day = datetime.fromtimestamp(start, timezone.utc).strftime("%Y%m%d")
+        camera, clips = await coordinator.async_recordings(index, day, day)
+        end = max((end_of(clip) or 0 for clip in clips if start_of(clip) == start),
+                  default=None)
+        if end is None or end <= start:
+            raise web.HTTPNotFound()
+        if coordinator.downloading(index, start):
+            raise web.HTTPConflict()
+
+        response = web.StreamResponse(headers={
+            "Content-Type": "video/mp2t", "Cache-Control": "private, no-store",
+            "X-Accel-Buffering": "no",
+        })
+        await response.prepare(request)
+
+        async def thumbnails(sample: bytes) -> None:
+            try:
+                if await async_stream_thumbnails(hass, camera, start, sample, options=getattr(entry, "options", {})):
+                    hass.bus.async_fire("tapo_h500_thumbnails_ready", {
+                        "entry_id": entry_id, "camera_index": index, "start_time": start,
+                    })
+            except Exception:
+                _LOGGER.debug("Could not create stream thumbnails", exc_info=True)
+
+        async def relay() -> None:
+            # Finish the hub session even if the viewer closes the dialog.
+            connected = True
+            sample = bytearray()
+            try:
+                async for chunk in client.iter_recording(camera, start, end, kind="playback"):
+                    if sample is not None:
+                        sample.extend(chunk[:PREVIEW_MAX_BYTES - len(sample)])
+                        if len(sample) == PREVIEW_MAX_BYTES:
+                            hass.async_create_task(thumbnails(bytes(sample)))
+                            sample = None
+                    if connected:
+                        try:
+                            async with asyncio.timeout(8):
+                                await response.write(chunk)
+                        except (ConnectionError, TimeoutError, RuntimeError):
+                            connected = False
+                            if request.transport:
+                                request.transport.close()
+                if sample:
+                    hass.async_create_task(thumbnails(bytes(sample)))
+            except Exception:
+                _LOGGER.warning("H500 playback interrupted", exc_info=True)
+                if request.transport:
+                    request.transport.close()
+
+        await asyncio.shield(hass.async_create_task(relay()))
+        return response

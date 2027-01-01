@@ -41,9 +41,9 @@ filesystem through `media_source.py`.
 
 | Module | Lines | What it is |
 | --- | --- | --- |
-| `api.py` | 742 | Minimal local Tapo H500 recording client. |
-| `status.py` | 370 | Reading the hub's status responses. |
-| `clips.py` | 1014 | Interpreting what the hub says about clips and detections. |
+| `api.py` | 911 | Minimal local Tapo H500 recording client. |
+| `status.py` | 372 | Reading the hub's status responses. |
+| `clips.py` | 1123 | Interpreting what the hub says about clips and detections. |
 
 `api.py` is the only module that talks to the hub. It holds one login for the
 life of the entry, because this hub stops responding under repeated
@@ -58,11 +58,11 @@ as the arithmetic they are.
 
 | Module | Lines | What it is |
 | --- | --- | --- |
-| `coordinator.py` | 1393 | Polls the hub, turns new activity into events, and downloads rings. |
-| `media_health.py` | 206 | Whether the hub is serving recordings, and the record of when it was not. |
-| `entity.py` | 69 | Shared device identity, and adding entities for a camera the hub reports after setup. |
-| `__init__.py` | 212 | Tapo H500 local recording integration. |
-| `const.py` | 655 | Constants for Tapo H500. |
+| `coordinator.py` | 2027 | Polls the hub, turns new activity into events, and downloads rings. |
+| `media_health.py` | 211 | Whether the hub is serving recordings, and the record of when it was not. |
+| `entity.py` | 84 | Shared device identity, and adding entities for a camera the hub reports after setup. |
+| `__init__.py` | 259 | Tapo H500 local recording integration. |
+| `const.py` | 729 | Constants for Tapo H500. |
 | `models.py` | 55 | The shapes the hub sends, named. |
 
 The coordinator is the big one and it stays big: polling, events, downloads,
@@ -129,10 +129,13 @@ always: this hub wedges under concurrent ones.
 
 | Module | Lines | What it is |
 | --- | --- | --- |
-| `media.py` | 920 | Filesystem and ffmpeg side of the H500 integration. |
-| `media_source.py` | 298 | Browse downloaded H500 clips under Media, by camera and date. |
-| `preview.py` | 96 | Thumbnails for clips that have not been downloaded, made on demand. |
-| `contact_sheet.py` | 128 | The day in one picture. |
+| `bridge_client.py` | 71 | Private, paired connection to the local HA app. |
+| `storage.py` | 596 | Local H500 media only. Never accept paths or contact the recorder. |
+| `video_export.py` | 452 | Authenticated, short-lived MP4 exports of indexed H500 recordings. |
+| `media.py` | 1071 | Filesystem and ffmpeg side of the H500 integration. |
+| `media_source.py` | 305 | Browse downloaded H500 clips under Media, by camera and date. |
+| `preview.py` | 188 | Thumbnails for clips that have not been downloaded, made on demand. |
+| `contact_sheet.py` | 131 | The day in one picture. |
 | `backup.py` | 119 | Taking the typed-in state out and putting it back. |
 
 Everything is addressed by `<camera>/<date>/<HHMMSS>`, derived from the clip's
@@ -144,19 +147,19 @@ the hour the clock goes back needs a suffix.
 
 | Module | Lines | What it is |
 | --- | --- | --- |
-| `sensor.py` | 829 | Hub and per-camera sensors, built only from responses seen on real hardware. |
-| `binary_sensor.py` | 642 | Hub and per-camera on/off state. |
-| `image.py` | 178 | One still per camera: the frame from its most recent event. |
+| `sensor.py` | 891 | Hub and per-camera sensors, built only from responses seen on real hardware. |
+| `binary_sensor.py` | 656 | Hub and per-camera on/off state. |
+| `image.py` | 205 | One still per camera: the frame from its most recent event. |
 | `event.py` | 245 | Doorbell and motion events for each paired camera. |
-| `switch.py` | 159 | Hub settings that are simply on or off. |
-| `calendar.py` | 141 | Every detection as a calendar entry, so a day can be read at a glance. |
-| `siren.py` | 96 | The hub siren, which is a real controllable device on this firmware. |
-| `button.py` | 75 | One press to restart the hub. |
-| `number.py` | 72 | Siren loudness and run time, as stored on the hub. |
-| `update.py` | 63 | Firmware update entity for the hub. |
-| `select.py` | 55 | The siren sound, choosable without sounding the siren. |
-| `camera.py` | 53 | Still image per paired camera, taken from that camera's newest clip. |
-| `hub_control.py` | 39 | Shared plumbing for the writable hub settings. |
+| `switch.py` | 203 | Hub settings that are simply on or off. |
+| `calendar.py` | 148 | Every detection as a calendar entry, so a day can be read at a glance. |
+| `siren.py` | 108 | The hub siren, which is a real controllable device on this firmware. |
+| `button.py` | 84 | One press to restart the hub. |
+| `number.py` | 78 | Siren loudness and run time, as stored on the hub. |
+| `update.py` | 69 | Firmware update entity for the hub. |
+| `select.py` | 61 | The siren sound, choosable without sounding the siren. |
+| `camera.py` | 62 | Still image per paired camera, taken from that camera's newest clip. |
+| `hub_control.py` | 46 | Shared plumbing for the writable hub settings. |
 
 Every writable hub setting — the LED, loop recording, the siren — goes through
 `hub_control.py`, which writes and then refreshes once. A second poll would be
@@ -166,12 +169,12 @@ exactly the traffic this hub struggles with.
 
 | Module | Lines | What it is |
 | --- | --- | --- |
-| `services.py` | 594 | The thirteen services this integration offers. |
-| `config_flow.py` | 480 | Config flow for Tapo H500. |
-| `repairs.py` | 376 | Conditions worth interrupting someone about, raised as Home Assistant issues. |
-| `device_trigger.py` | 202 | Device triggers: everything this integration works out, pickable from the UI. |
-| `diagnostics.py` | 178 | Diagnostics download for a hub. |
-| `intent.py` | 153 | Assist intents: asking the house what it saw. |
+| `services.py` | 687 | The services this integration offers. |
+| `config_flow.py` | 543 | Config flow for Tapo H500. |
+| `repairs.py` | 449 | Conditions worth interrupting someone about, raised as Home Assistant issues. |
+| `device_trigger.py` | 208 | Device triggers: everything this integration works out, pickable from the UI. |
+| `diagnostics.py` | 205 | Diagnostics download for a hub. |
+| `intent.py` | 156 | Assist intents: asking the house what it saw. |
 | `logbook.py` | 65 | Logbook entries, so history reads as prose rather than state changes. |
 
 `diagnostics.py` redacts by allow-list: nothing reaches the file unless it was

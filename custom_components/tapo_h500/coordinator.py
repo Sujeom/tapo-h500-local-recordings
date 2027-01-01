@@ -20,7 +20,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from homeassistant.util import dt as dt_util
 
 from .clips import (
-    attach_detections, combine_visits, date_window, describe_codes, detection_types,
+    attach_detections, combine_visits, date_window, describe_codes, detection_types, primary_type,
     direction, end_of, event_type, face_ids, has_detection, in_night,
     local_date, local_hour, merge_visits, newest_matching, prowling,
     same_encounter, sessions, start_of, suggest_ranks,
@@ -43,7 +43,7 @@ from .const import (
     DIRECTION_WINDOW, DOWNLOAD_RECHECK_SECONDS, FACE_TRAIL_MAX, DEFAULT_POLL_INTERVAL, DOMAIN, EVENT_ARRIVAL, EVENT_RING,
     ENCOUNTER_SECONDS, EVENT_VISIT, LOITER_GAP,
     AUTO_RESTART_COOLDOWN, AUTO_RESTART_CURE_WINDOW, AUTO_RESTART_RECHECK,
-    CONF_AUTO_RESTART,
+    CONF_AUTO_RESTART, PREVIEW_KEEP,
     DEFAULT_AUTO_RESTART,
     EVENT_AUTO_RESTART,
     EVENT_DOWNLOAD_PROGRESS,
@@ -68,6 +68,9 @@ _LOGGER = logging.getLogger(__name__)
 # Seconds between the deep check's first empty answer and its confirming
 # second fetch. Module-level so tests can zero it.
 EMPTY_CONFIRM_DELAY = 10
+PREVIEW_SPACING = 15
+PREVIEW_SCAN_INTERVAL = 30 * 60
+PREVIEW_RETRY_DELAYS = (60, 300)
 
 
 def interval_or_default(entry: ConfigEntry) -> int:
@@ -125,6 +128,15 @@ class H500Coordinator(DataUpdateCoordinator[dict[int, list[dict]]]):
         self.cameras: list[dict] = []
         self.readings: dict = {}
         self._seen_events: dict[int, set[int]] = {}
+        self._preview_seen: dict[int, set[int]] = {}
+        self._preview_pending: dict[tuple[int, int], int] = {}
+        self._preview_busy = False
+        self._manual_previews = set()
+        self._preview_next = 0
+        self._preview_scan_at = 0
+        self._preview_retry: dict[tuple[int, int], tuple[int, int]] = {}
+        self._preview_failures = 0
+        self._preview_rest_until = 0
         self._seen_clips: dict[int, set[int]] = {}
         # Listings the hub was asked for over a window the poll cannot
         # cover: (camera index, start_date, end_date) -> (fetched_at, clips).
@@ -782,7 +794,7 @@ class H500Coordinator(DataUpdateCoordinator[dict[int, list[dict]]]):
 
     async def _ensure_frame(self, index: int, camera: dict, start_time: int) -> None:
         """One fetch per clip, shared by everyone who asks while it runs."""
-        if self.downloading(index, start_time):
+        if self.previews_paused or self.downloading(index, start_time):
             # The download writes the very frame a preview would fetch.
             # Serve what is on disk until it lands rather than open a second
             # session for the same bytes -- and hold every other tile up.
@@ -796,7 +808,7 @@ class H500Coordinator(DataUpdateCoordinator[dict[int, list[dict]]]):
                         if k[0] == index and k[1] < start_time - LOOKBACK_SECONDS]:
                 del self._frame_attempts[old]
             fetch = self.hass.async_create_task(
-                self._fetch_frame(camera, start_time))
+                self._fetch_frame(index, camera, start_time))
             self._frame_attempts[key] = fetch
         # Shielded, so a viewer closing the tab mid-fetch cancels its own
         # wait and not the fetch: the attempt is already marked, so a
@@ -804,15 +816,16 @@ class H500Coordinator(DataUpdateCoordinator[dict[int, list[dict]]]):
         # tried, and the old frame would stay until the next event.
         await asyncio.shield(fetch)
 
-    async def _fetch_frame(self, camera: dict, start_time: int) -> None:
+    async def _fetch_frame(self, index: int, camera: dict, start_time: int) -> None:
         """Fetch one clip's frame, then keep the strays in check.
 
         Here rather than on a timer because this is the only thing that makes
         them: one arrives, one is swept, and a camera nobody looks at costs
         nothing.
         """
-        await async_preview_clip(self.hass, self.client, camera, start_time)
-        for removed in await async_prune_previews(self.hass, camera):
+        await async_preview_clip(self.hass, self.client, camera, start_time,
+                                 coordinator=self, index=index)
+        for removed in await async_prune_previews(self.hass, camera, self.entry.options):
             _LOGGER.debug("Pruned stray preview %s", removed)
 
     def last_activity(self, index: int) -> int | None:
@@ -1033,6 +1046,9 @@ class H500Coordinator(DataUpdateCoordinator[dict[int, list[dict]]]):
                         f"Could not list H500 cameras: {err}") from err
                 # A refresh failing is survivable; the cached list is still good.
                 _LOGGER.debug("Camera list refresh failed, keeping cached: %s", err)
+            else:
+                from .storage import remember_names
+                remember_names(self.hass, self.entry, self.cameras)
         cameras = self.cameras
 
         now = int(dt_util.utcnow().timestamp())
@@ -1083,7 +1099,14 @@ class H500Coordinator(DataUpdateCoordinator[dict[int, list[dict]]]):
             else:
                 announce = clips
             self._fire(index, announce, self._seen_events, window)
-            self._download_new(index, camera, clips, window)
+            if camera.get("hub_storage_enabled") is not False:
+                # Keep the initial baseline, but do not consume new clips while offline.
+                if not self._primed or not self.previews_paused:
+                    self._download_new(index, camera, clips, window)
+                self._queue_previews(index, clips, now)
+            else:
+                self._preview_seen.pop(index, None)
+
 
         # Status last, and not every poll. It used to run before the detection
         # lookups, so every notification waited on a round trip fetching LED
@@ -1119,7 +1142,8 @@ class H500Coordinator(DataUpdateCoordinator[dict[int, list[dict]]]):
         # fresh evidence after boot and retry an idle, unhealthy port sooner.
         elapsed = now - self.media.restarted_at
         booting = 0 <= elapsed < AUTO_RESTART_RECHECK and self.media.restarted_at > 0
-        recovering = self.media.wedged or self.media.restart_broken
+        recovering = (self.media.wedged or self.media.restart_broken
+                      or self.media_status in ("silent", "unreachable"))
         check_due = (poll % self._media_every == 0
                      or (recovering and now - self._last_media_check >= MEDIA_RECOVERY_CHECK_SECONDS)
                      or (self.media.recheck_at is not None and now >= self.media.recheck_at))
@@ -1171,6 +1195,7 @@ class H500Coordinator(DataUpdateCoordinator[dict[int, list[dict]]]):
                         if self.media_serving_empty or self.media.restart_broken
                         else MEDIA_EVIDENCE_MAX_AGE)
         if (fetchable is not None and spawn is not None and not booting
+                and self.media_status not in ("wedged", "silent", "unreachable")
                 and now - self.media.evidence_at >= evidence_age
                 and not (lock is not None and lock.locked())):
             newest = None
@@ -1282,6 +1307,12 @@ class H500Coordinator(DataUpdateCoordinator[dict[int, list[dict]]]):
             if self._repairs_broken:
                 self._repairs_broken = False
                 _LOGGER.warning("Repair notices are being updated again")
+        # Run after diagnostics, so an idle probe takes precedence over backfill.
+        try:
+            await self._maintain_previews(now, clips_by_camera)
+        except Exception:
+            self._preview_scan_at = now + 300
+            _LOGGER.warning("H500 preview maintenance failed", exc_info=True)
         return {"clips": clips_by_camera, "hub": self.readings}
 
     def _fresh(self, index: int, entries: list[dict],
@@ -1351,6 +1382,221 @@ class H500Coordinator(DataUpdateCoordinator[dict[int, list[dict]]]):
             except (TypeError, ValueError):
                 continue
         return codes
+
+    def _preview_allowed(self, camera: dict, clip: dict) -> bool:
+        # Follow hub storage, even if an older dashboard saved per-place exclusions.
+        options = self.entry.options
+        if camera.get("hub_storage_enabled") is False:
+            return False
+        # Mirror h500History: a matching hidden type excludes the entire clip.
+        codes = set(detection_types(clip))
+        if alarm := primary_type(clip):
+            codes.add(alarm)
+        names = {6: "person_detection", 8: "vehicle_detection", 9: "pet_detection",
+                 2: "motion_detection", 19: "theft", 20: "face", 22: "unknown_face"}
+        types = {names[code] for code in codes if code in names}
+        if not types:
+            if event_type(clip) == EVENT_RING or codes.intersection({10, 17}):
+                return False
+            types.add("recording")
+        return types.isdisjoint(options.get("thumbnail_hidden_types", []))
+
+    @property
+    def previews_paused(self) -> bool:
+        return (self.media.wedged or self.media_status in ("silent", "unreachable")
+                or dt_util.utcnow().timestamp() < self._preview_rest_until
+                or self.media.recheck_at is not None)
+
+    async def _maintain_previews(self, now: int, listings: dict[int, list[dict]]) -> None:
+        if not hasattr(self.client, "iter_recording") or self.previews_paused:
+            return
+        if (not self._preview_busy and now >= self._preview_scan_at
+                and self.entry.options.get("thumbnail_auto", True) and listings):
+            self._preview_scan_at = now + PREVIEW_SCAN_INTERVAL
+            await self._scan_previews(listings, now, manual=False)
+        self._start_preview(now)
+
+    async def queue_missing_previews(self) -> int:
+        """Explicit requests also work when automatic thumbnails are disabled."""
+        listings = {i: self.clips_for(i) for i in range(len(self.cameras))}
+        return await self._scan_previews(listings, int(dt_util.utcnow().timestamp()), manual=True)
+
+    def _preview_complete(self, camera: dict, start: int) -> bool:
+        """Check disk in the executor. Only require lens 2 on known dual models."""
+        from .media import _has_content
+        path = clip_path(self.hass, camera, start, ".jpg")
+        dual = (self.entry.options.get("thumbnail_both", True)
+                and camera.get("device_model") in ("C246D", "C545D"))
+        return _has_content(path) and (not dual or _has_content(second_lens(path)))
+
+    async def _scan_previews(self, listings: dict[int, list[dict]], now: int, *, manual: bool) -> int:
+        options = self.entry.options
+        candidates = []
+        for index, clips in listings.items():
+            camera = self.cameras[index]
+            unique = {}
+            for clip in clips:
+                start, end = start_of(clip), end_of(clip)
+                if (start and end and now - LOOKBACK_SECONDS <= start < end <= now - 5
+                        and self._preview_allowed(camera, clip)):
+                    unique[start] = max(end, unique.get(start, 0))
+            # Never keep re-fetching pictures outside the retention count.
+            for start in sorted(unique, reverse=True)[:options.get("thumbnail_count", PREVIEW_KEEP)]:
+                key = (index, start)
+                if self.downloading(*key) or key in self._download_due:
+                    continue
+                if not manual and (key in self._preview_pending or
+                                   self._preview_retry.get(key, (0, 0))[1] > now):
+                    continue
+                candidates.append((index, camera, start, unique[start]))
+
+        def missing() -> list[tuple[int, dict, int, int]]:
+            return [item for item in candidates if not self._preview_complete(item[1], item[2])]
+
+        queued = 0
+        for index, camera, start, end in await self.hass.async_add_executor_job(missing):
+            if index >= len(self.cameras) or self.cameras[index] != camera:
+                continue
+            key = (index, start)
+            if key not in self._preview_pending:
+                queued += 1
+            if manual:
+                self._manual_previews.add(key)
+                self._preview_retry.pop(key, None)
+            self._preview_pending[key] = max(end, self._preview_pending.get(key, 0))
+        return queued
+
+    def _queue_previews(self, index: int, clips: list[dict], now: int) -> None:
+        # The periodic scan handles history. Live events are queued immediately.
+        for key in list(self._preview_retry):
+            if key[0] == index and key[1] < now - LOOKBACK_SECONDS:
+                del self._preview_retry[key]
+        known = self._preview_seen.get(index)
+        starts = set()
+        for clip in clips:
+            start, end = start_of(clip), end_of(clip)
+            if start is None or end is None or end <= start:
+                continue
+            starts.add(start)
+            key = (index, start)
+            if (not self._preview_allowed(self.cameras[index], clip)
+                    or (not self.entry.options.get("thumbnail_auto", True) and key not in self._manual_previews)):
+                self._preview_pending.pop(key, None)
+                self._manual_previews.discard(key)
+                continue
+            if key in self._preview_pending or (known is not None and start not in known):
+                self._preview_pending[key] = max(end, self._preview_pending.get(key, 0))
+        for key in list(self._preview_pending):
+            if key[0] == index and key[1] not in starts:
+                self._manual_previews.discard(key)
+                del self._preview_pending[key]
+        self._preview_seen[index] = starts | {
+            t for t in (known or ()) if t >= now - LOOKBACK_SECONDS}
+
+    def _start_preview(self, now: int) -> None:
+        # One short, low-priority request per poll for the entire hub.
+        lock = getattr(self.client, "_lock", None)
+        if (self._preview_busy or self.previews_paused or now < self._preview_next
+                or not hasattr(self.client, "iter_recording") or (lock and lock.locked())):
+            return
+        for key, end in sorted(self._preview_pending.items(),
+                               key=lambda pair: (pair[0] not in self._manual_previews, -pair[0][1])):
+            index, start = key
+            if (start < now - LOOKBACK_SECONDS or index >= len(self.cameras)
+                    or self.cameras[index].get("hub_storage_enabled") is False
+                    or self.downloading(index, start) or key in self._download_due):
+                self._manual_previews.discard(key)
+                del self._preview_pending[key]
+                continue
+            if now < max(end + 5, self._preview_retry.get(key, (0, 0))[1]):
+                continue
+            del self._preview_pending[key]
+            self._preview_busy = True
+            self._preview_next = now + PREVIEW_SPACING
+            self.entry.async_create_background_task(
+                self.hass, self._background_preview(index, self.cameras[index], start, end),
+                f"{DOMAIN} thumbnail {index} {start}")
+            break
+
+    async def _background_preview(self, index: int, camera: dict, start: int, end: int) -> None:
+        from .const import PREVIEW_MAX_BYTES, PREVIEW_SECONDS
+        from .media import async_stream_thumbnails
+        from .bridge_client import BridgePaused
+
+        key = (index, start)
+        failed = False
+        manual = key in self._manual_previews
+        self._manual_previews.discard(key)
+        try:
+            local = await async_existing_clip(self.hass, camera, start)
+            if local:
+                from .media import restore_frame
+                changed = await restore_frame(self.hass, local)
+                if self.entry.options.get("thumbnail_both", True):
+                    changed = await restore_frame(self.hass, second_lens(local)) or changed
+                if changed:
+                    self.hass.bus.async_fire("tapo_h500_thumbnails_ready", {
+                        "entry_id": self.entry.entry_id, "camera_index": index, "start_time": start})
+                return
+
+            async def cached() -> bool:
+                return await self.hass.async_add_executor_job(self._preview_complete, camera, start)
+
+            if await cached() or self.downloading(index, start):
+                return
+            if self.previews_paused:
+                if manual:
+                    self._manual_previews.add(key)
+                self._preview_pending[key] = end
+                return
+            if end <= start:
+                return
+            sample = bytearray()
+            async for chunk in self.client.iter_recording(
+                    camera, start, min(end, start + PREVIEW_SECONDS), kind="background_preview"):
+                if len(sample) < PREVIEW_MAX_BYTES:
+                    sample.extend(chunk[:PREVIEW_MAX_BYTES - len(sample)])
+            changed = sample and not self.downloading(index, start) and await async_stream_thumbnails(
+                    self.hass, camera, start, bytes(sample), options=self.entry.options)
+            if changed:
+                self.hass.bus.async_fire("tapo_h500_thumbnails_ready", {
+                    "entry_id": self.entry.entry_id, "camera_index": index, "start_time": start,
+                })
+            if not self.downloading(index, start) and (not changed or camera.get("device_model") in ("C246D", "C545D")):
+                failed = not await cached()
+        except BridgePaused as wait:
+            now = int(dt_util.utcnow().timestamp())
+            if manual:
+                self._manual_previews.add(key)
+            self._preview_pending[key] = end
+            attempts = self._preview_retry.get(key, (0, 0))[0]
+            self._preview_retry[key] = (attempts, now + wait.seconds + 1)
+            if not wait.clip_only:
+                self._preview_next = max(self._preview_next, now + wait.seconds + 1)
+            return
+        except Exception:
+            failed = True
+            _LOGGER.debug("Background H500 preview failed", exc_info=True)
+        finally:
+            self._preview_busy = False
+        if failed:
+            now = int(dt_util.utcnow().timestamp())
+            attempts = self._preview_retry.get(key, (0, 0))[0]
+            self._preview_failures += 1
+            if self._preview_failures >= 2:
+                self._preview_rest_until = now + 300
+                self._preview_failures = 0
+                _LOGGER.warning("H500 previews paused for 5 minutes after repeated failures")
+            if attempts < len(PREVIEW_RETRY_DELAYS):
+                if manual:
+                    self._manual_previews.add(key)
+                self._preview_retry[key] = (attempts + 1, now + PREVIEW_RETRY_DELAYS[attempts])
+                self._preview_pending[key] = end
+                return
+            self._preview_retry[key] = (0, now + 6 * 3600)
+        else:
+            self._preview_failures = 0
+            self._preview_retry.pop(key, None)
 
     def _download_new(self, index: int, camera: Camera,
                       clips: list[Clip], window: int) -> None:
@@ -1468,6 +1714,7 @@ class H500Coordinator(DataUpdateCoordinator[dict[int, list[dict]]]):
 
     def note_served_download(self) -> None:
         if self.media.note_served():
+            self._preview_scan_at = 0
             # Every clip during the outage burned its one frame-fetch
             # attempt on an empty answer. Clearing the marks lets the camera
             # picture repair itself at the next look instead of staying stale
@@ -1502,7 +1749,16 @@ class H500Coordinator(DataUpdateCoordinator[dict[int, list[dict]]]):
 
     def note_media_status(self, status: str) -> None:
         """Record the sentinel's verdict, noticing recovery on the way."""
+        if status == "wedged" and self.media_status != "wedged":
+            now = time.monotonic()
+            recent = [(round(now - at), kind, outcome, end)
+                      for at, kind, outcome, end in getattr(self.client, "recent_media", ())]
+            _LOGGER.warning("H500 media port closed without reply. Recent sessions "
+                            "(seconds ago, type, outcome, end): %s", recent)
+        if status == "healthy" and self.media_status in ("silent", "unreachable"):
+            self._preview_scan_at = 0
         if self.media.note_status(status):
+            self._preview_scan_at = 0
             self._frame_attempts.clear()
 
     # Everything below reads through `self.media`. Kept on the coordinator

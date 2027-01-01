@@ -1,0 +1,75 @@
+name: Check PyTapo
+on:
+  schedule:
+    - cron: "27 6 * * 2"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pytapo-update
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.pin.outputs.version }}
+      base: ${{ steps.pin.outputs.base }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: develop
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - id: pin
+        run: |
+          version=$(python tools/update_pytapo.py)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "base=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - if: steps.pin.outputs.version != ''
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          python -m pip install pyyaml jinja2 requests aiohttp
+          bash tools/verify.sh
+          python -m pip install --only-binary=:all: "pytapo==${{ steps.pin.outputs.version }}"
+          python -m pip check
+          python tools/check_media_api.py
+
+  propose:
+    needs: check
+    if: needs.check.outputs.version != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.check.outputs.base }}
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          branch="deps/pytapo-$VERSION"
+          existing=$(gh pr list --state all --head "$branch" --base develop --json number --jq length)
+          if [ "$existing" != 0 ]; then exit 0; fi
+          test "$(python tools/update_pytapo.py)" = "$VERSION"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git add custom_components/tapo_h500/{manifest.json,quality_scale.yaml} docs/recording-fixes.md
+          git commit -m "Update PyTapo to $VERSION"
+          if ! git ls-remote --exit-code origin "refs/heads/$branch"; then
+            git push origin "$branch"
+          else
+            git fetch origin "refs/heads/$branch"
+            git diff --exit-code FETCH_HEAD HEAD
+          fi
+          gh pr create --base develop --head "$branch" --title "Update PyTapo to $VERSION" \
+            --body "Automated checks passed. Test dual-lens playback and thumbnails on hardware before merging."

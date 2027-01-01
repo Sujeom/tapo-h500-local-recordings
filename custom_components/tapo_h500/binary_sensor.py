@@ -418,7 +418,8 @@ class H500CameraSilent(H500Entity, BinarySensorEntity):
     def extra_state_attributes(self) -> dict:
         seconds = self.coordinator.silent_seconds(self.index)
         return {
-            "silent_seconds": seconds,
+            # Only bucket the display attribute. is_on uses the exact age.
+            "silent_seconds": None if seconds is None else seconds // 60 * 60,
             "threshold_hours": silent_threshold(self.coordinator) // 3600,
             # Why it is on, when it is on early -- and how close it is when
             # it is not.

@@ -49,7 +49,7 @@ class LatestFrame(unittest.TestCase):
         self.fetched: list[int] = []
         self.served = 0
 
-        async def fake_preview(hass, client, camera, start_time):
+        async def fake_preview(hass, client, camera, start_time, **kwargs):
             self.fetched.append(start_time)
             return None
 
@@ -57,7 +57,7 @@ class LatestFrame(unittest.TestCase):
             self.served += 1
             return b"newest-on-disk"
 
-        async def fake_sweep(hass, camera):
+        async def fake_sweep(hass, camera, options=None):
             self.swept.append(camera["device_id"])
             return []
 
@@ -108,7 +108,7 @@ class LatestFrame(unittest.TestCase):
         self.clips = [clip(NOW - 30)]
         waited = []
 
-        async def slow_preview(hass, client, camera, start_time):
+        async def slow_preview(hass, client, camera, start_time, **kwargs):
             waited.append(start_time)
             await asyncio.sleep(0)
             return None
@@ -320,7 +320,7 @@ class SharedFetch(unittest.TestCase):
         async def read(hass, camera):
             return self.on_disk
 
-        async def sweep(hass, camera):
+        async def sweep(hass, camera, options=None):
             return []
 
         LatestFrame._patch(self, "async_latest_image", read)
@@ -329,7 +329,7 @@ class SharedFetch(unittest.TestCase):
     _patch = LatestFrame._patch
 
     def test_a_look_arriving_mid_fetch_waits_for_it(self):
-        async def slow_preview(hass, client, camera, start_time):
+        async def slow_preview(hass, client, camera, start_time, **kwargs):
             await asyncio.sleep(0)
             self.on_disk = b"this event"
             self.finished.append(start_time)
@@ -351,7 +351,7 @@ class SharedFetch(unittest.TestCase):
         attempt is already marked, so the clip would be recorded as tried and
         never actually tried, and the old frame would stay until the next
         event."""
-        async def slow_preview(hass, client, camera, start_time):
+        async def slow_preview(hass, client, camera, start_time, **kwargs):
             await asyncio.sleep(0)
             await asyncio.sleep(0)
             self.finished.append(start_time)

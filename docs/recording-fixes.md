@@ -2,6 +2,42 @@
 
 This branch is based on Tapo H500 Local Recordings 0.129.0.
 
+## Recorder optimization
+
+Home Assistant records attribute changes even when the main state stays
+the same. Previously, a poll could create history entries just because
+the latest image or the last camera activity was a few seconds older.
+
+The integration now reports three elapsed times in completed minutes.
+The units and entity IDs stay the same.
+
+| Value | Reported unit | Example after 95 seconds |
+| --- | --- | --- |
+| Latest event image, `frame_age_seconds` | seconds | 60 |
+| Camera inactivity, `silent_seconds` | seconds | 60 |
+| Media service health, `media_healthy_for` | hours | 1/60 |
+
+Automations reading these values may see up to 59 seconds of rounding.
+Use `frame_taken` for the precise image timestamp. Polling, event dispatch,
+camera silence checks and the media watchdog still use the original timing.
+No Recorder exclusions or configuration changes are required.
+
+### Test results
+
+On one Home Assistant installation with MariaDB, seven entities (the latest
+image and inactivity sensor for each of three cameras, plus one hub health
+sensor) produced **395 history entries before the change and 16 after it**
+in separate two-minute samples. That is about **96% fewer entries** for
+these entities. This short measurement does not predict total database
+size or daily savings.
+
+All 180 targeted integration tests passed, including a regression test
+that distinguishes two events in the same minute. Five separate notification
+tests passed with a simulated mobile service. After restart, all three
+configured cameras were registered for notifications. No new camera event
+occurred during the post-restart sample, so delivery to a physical phone
+remains unverified.
+
 ## Local camera storage
 
 Use **Developer Tools → Actions** to run `tapo_h500.storage` as a Home
@@ -141,7 +177,7 @@ a separate `.lens2.mp4` file. Its URL and thumbnail are available under
 
 ## Compatibility with Tapo Control
 
-The integration pins PyTapo to 3.4.43 so it can share the same dependency
+The integration pins PyTapo to 3.4.46 so it can share the same dependency
 version as Tapo Control versions that require that release. The H500
 handshake uses its own AES helper for hub-specific responses. Other PyTapo
 sessions in the same Home Assistant process continue to use the stock

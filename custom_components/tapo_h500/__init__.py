@@ -24,7 +24,8 @@ from .const import (
 )
 from .coordinator import H500Coordinator
 from .media import media_root
-from .preview import H500PreviewView
+from .video_export import register_exports
+from .preview import H500PreviewView, H500StreamView
 from .repairs import (
     async_clear_clashing_names, card_not_registered, card_registered, card_version,
 )
@@ -88,8 +89,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await hass.async_add_executor_job(client.close)
         raise
 
-    # The entry owns its coordinator. Home Assistant clears this when the
-    # entry unloads, so nothing has to remember to.
     entry.runtime_data = coordinator
 
     await _async_register_card(hass)
@@ -101,6 +100,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         _LOGGER.debug("Could not register intents: %s", err)
     if not hass.data[DOMAIN].get(DATA_PREVIEW):
         hass.http.register_view(H500PreviewView())
+        hass.http.register_view(H500StreamView())
+        register_exports(hass)
         hass.data[DOMAIN][DATA_PREVIEW] = True
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     # What the options looked like at setup, so the listener can tell a

@@ -121,6 +121,8 @@ FROZEN = [
     "test_media_healthy_for",
     "test_media_problem",
     "test_media_sessions",
+    "test_obsidian_bridge",
+    "test_obsidian_bridge_health",
     "test_people_seen_recently",
     "test_prowling",
     "test_restart",

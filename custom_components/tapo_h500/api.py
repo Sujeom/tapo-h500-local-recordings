@@ -18,7 +18,8 @@ from pytapo import Tapo
 from pytapo.media_stream.crypto import AESHelper
 from pytapo.media_stream.session import HttpMediaSession
 
-from .clips import attach_detections, date_window, flatten_clips, start_of
+from .bridge_client import BridgePaused
+from .clips import attach_detections, date_window, end_of, flatten_clips, start_of
 from .models import Camera, Clip, Detection, HubStatus
 from .const import SESSION_HISTORY
 from .status import (
@@ -339,6 +340,7 @@ class H500Client:
         self._client_id = 1
         self._super_secret_key = ""
         self._encryption_method = None
+        self.bridge_pair = None
         self._lock = MediaTurnstile()
         # How many media sessions this process has opened. The hub serves them
         # for hours after a reboot and then starts closing port 8800 before
@@ -349,6 +351,8 @@ class H500Client:
         # answer "is the media path healthy right now", which needs debug
         # logging to have been on before the trouble started.
         self._session_log: deque[str] = new_session_log()
+        # Bounded diagnostic history. No camera, clip, address or credentials.
+        self.recent_media = deque(maxlen=6)
         # Hub control calls run in executor threads from both the coordinator
         # and service handlers; pytapo's session is not thread safe.
         self._hub_lock = threading.RLock()
@@ -529,7 +533,8 @@ class H500Client:
             moments = [moment for moment in moments if moment is not None]
             if moments:
                 attach_detections(found, self.detections(
-                    camera, min(moments) - 60, max(moments) + 60))
+                    camera, min(moments) - 60,
+                    max(max(moments) + 60, max(end_of(c) or 0 for c in found))))
         return found
 
     def recent(self, camera: Camera, start_time: int,
@@ -571,6 +576,8 @@ class H500Client:
                         "start_index": 0, "end_index": 999,
                     }}},
                 )
+        except UnicodeDecodeError:
+            raise
         except Exception as err:
             # Only the hub's own "no such method" switches this off. Anything
             # else returns None this once, and the next poll asks again.
@@ -584,6 +591,20 @@ class H500Client:
 
     def activity(self, camera: Camera, start_time: int, end_time: int
                  ) -> tuple[list[Clip], list[Detection] | None]:
+        # Retry only read-only activity queries. Keep decode failures from
+        # permanently disabling batch mode or silently dropping detections.
+        with self._hub_lock:
+            for attempt in range(3):
+                try:
+                    return self._activity_once(camera, start_time, end_time)
+                except UnicodeDecodeError:
+                    if attempt == 2:
+                        raise
+                    if attempt == 1:
+                        self.connect()
+
+    def _activity_once(self, camera: Camera, start_time: int, end_time: int
+                       ) -> tuple[list[Clip], list[Detection] | None]:
         """Both per-camera searches -- clips and detections -- in one round
         trip.
 
@@ -622,6 +643,8 @@ class H500Client:
                     "method": "multipleRequest",
                     "params": {"requests": requests},
                 })
+        except UnicodeDecodeError:
+            raise
         except Exception:
             # The envelope itself was refused; degrade to the proven single
             # calls, this time and every later time.
@@ -788,11 +811,18 @@ class H500Client:
         queued = time.monotonic()
         # Downloads give way; previews, camera frames and the health check
         # go first. See MediaTurnstile.
-        async with self._lock.hold(interactive=kind != "download"):
+        async with self._lock.hold(interactive=kind not in ("download", "background_preview")):
             self._sessions += 1
             sequence, opened = self._sessions, time.monotonic()
             received, finished, ended = 0, False, "closed"
             try:
+                if getattr(self, "bridge_pair", None) is not None:
+                    from .bridge_client import stream as bridge_stream
+                    async for data in bridge_stream(self, camera, start_time, end_time, kind, channels):
+                        received += len(data)
+                        yield data
+                    finished = True
+                    return
                 payload = build_download_payload(
                     camera, start_time, end_time,
                     self.player_id, self._client_id, channels)
@@ -853,6 +883,10 @@ class H500Client:
                         raise IncompleteRecordingError(
                             "H500 closed the stream without a finished "
                             "notification")
+            except BridgePaused:
+                ended = "paused"
+                self._sessions -= 1
+                raise
             except BaseException as err:
                 # BaseException, not Exception: a consumer that stops reading
                 # abandons this generator and the event loop finalises it
@@ -865,7 +899,9 @@ class H500Client:
                 # Served, empty, or failed. An empty session is the one that
                 # matters most and is the one a log line hides best: it looks
                 # like a clean success everywhere except the byte count.
-                self._session_log.append(session_outcome(ended, received))
+                if ended != "paused":
+                    self._session_log.append(session_outcome(ended, received))
+                    self.recent_media.append((time.monotonic(), kind, self._session_log[-1], ended))
                 # No host, camera, player id or clip time: this runs on every
                 # preview, unattended, at whatever level the user has on.
                 _LOGGER.debug(

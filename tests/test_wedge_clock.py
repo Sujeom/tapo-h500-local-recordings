@@ -141,6 +141,12 @@ class TheRecord(unittest.TestCase):
 
 
 class TheSensor(unittest.TestCase):
+    def test_completed_minutes_and_immediate_reset(self):
+        coord, sensor = self._sensor()
+        for elapsed, minutes in ((61, 1), (119, 1), (120, 2), (0, 0)):
+            coord.media._healthy_since = NOW - elapsed
+            self.assertEqual(sensor.native_value, minutes / 60)
+
     def _sensor(self):
         coord, _ = harness._build()
         return coord, sensor_mod.H500WedgeClock(coord, harness._Entry(20))

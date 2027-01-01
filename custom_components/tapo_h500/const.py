@@ -678,7 +678,8 @@ CONVERT_ARGS = ["-c:v", "copy", "-c:a", "aac", "-movflags", "+faststart",
 # next 512,853. The old 256 KB cap cut it in half, and the thumbnail came out
 # with the top half of the picture and smeared colour below. What is written
 # is a temporary file, deleted once the thumbnail exists.
-PREVIEW_SECONDS = 2
+# Some C246D recordings return no data for a 2 s request.
+PREVIEW_SECONDS = 5
 PREVIEW_MAX_BYTES = 2_097_152
 
 # How many preview frames per camera to keep once their clip is gone.

@@ -59,11 +59,11 @@ class WhatATwoCameraHubMakes(unittest.TestCase):
     def test_the_total_is_what_it_was_measured_at(self):
         """Not a limit -- a tripwire. A platform that suddenly makes twenty
         more should be a decision rather than a surprise."""
-        self.assertEqual(len(self.made), 105)
+        self.assertEqual(len(self.made), 107)
 
     def test_most_of_them_are_switched_on(self):
         enabled = [entity for entity in self.made if _on(entity)]
-        self.assertEqual(len(enabled), 78)
+        self.assertEqual(len(enabled), 80)
 
     def test_and_the_rest_are_the_ones_nobody_watches(self):
         off = {entity.unique_id for entity in self.made if not _on(entity)}

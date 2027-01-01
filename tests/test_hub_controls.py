@@ -189,7 +189,10 @@ class TheSwitches(unittest.TestCase):
 
         hass.config_entries = harness._ConfigEntries([coord.entry])
         run(switch_mod.async_setup_entry(hass, coord.entry, added.extend))
-        self.assertEqual(len(added), 6, "five settings and the snooze")
+        self.assertEqual(len(added), 7)
+        self.assertEqual(sum(isinstance(x, switch_mod.BridgeSwitch) for x in added), 1)
+        self.assertEqual(sum(isinstance(x, switch_mod.H500HubSwitch) for x in added), 5)
+        self.assertEqual(sum(isinstance(x, switch_mod.H500Snooze) for x in added), 1)
 
 
 class TheSnoozeSwitch(unittest.TestCase):

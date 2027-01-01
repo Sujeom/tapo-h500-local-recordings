@@ -149,7 +149,8 @@ class H500EventImage(H500Entity, ImageEntity):
         age = max(0, int(dt_util.utcnow().timestamp()) - moment)
         return {
             "frame_taken": dt_util.utc_from_timestamp(moment).isoformat(),
-            "frame_age_seconds": age,
+            # Keep the exact frame stamp above, but avoid a history row per poll.
+            "frame_age_seconds": age // 60 * 60,
         }
 
 

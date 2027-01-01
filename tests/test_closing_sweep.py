@@ -256,6 +256,7 @@ class TheRegistrars(unittest.TestCase):
         expected = (len(sensor_mod.HUB_SENSORS)
                     + 2 * len(sensor_mod.CAMERA_SENSORS)
                     + 2 * 2      # visits + activity per camera
+                    + 1          # bridge health
                     + 4)         # forecast, wedge clock, sessions, household
         self.assertEqual(len(added), expected)
 
